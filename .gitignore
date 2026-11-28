@@ -1,2 +1,7 @@
 yaeyama-depth.apk
+*.apk
 android-app/.jdk21/
+android-app/**/build/
+android-app/.gradle/
+.env*
+*token*
