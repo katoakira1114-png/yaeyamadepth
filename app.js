@@ -262,6 +262,7 @@ function draw() {
       ctx.stroke();
     }
   }
+  if (typeof drawFish === 'function') drawFish();
   if (typeof drawOverlays === 'function') drawOverlays();
   if (typeof W3 === 'object') W3.draw();
   // tapped point
@@ -340,6 +341,7 @@ function describe(r) {
 let tapPt = null, here = null;
 async function onTap(sx, sy) {
   if (typeof tapHit === 'function' && tapHit(sx, sy)) return;
+  if (typeof fishHit === 'function' && fishHit(sx, sy)) return;
   const [gx, gy] = s2g(sx, sy); tapPt = [gx, gy]; requestDraw();
   showTap();
 }

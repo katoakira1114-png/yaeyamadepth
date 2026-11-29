@@ -1,0 +1,640 @@
+# 釣果マップのデータを作るスクリプト。
+# 新しい釣果は RECORDS に1行ずつ足して、このスクリプトを実行すると catches.json が更新される。
+# 1行 = "日付|魚の名前|サイズ|エリアキー|スポットキー(空可)|情報源|URL|メモ"
+# ダイビング・シュノーケルの目撃情報は SIGHTINGS に書く（形式はそちらのコメント参照）
+import json, os, hashlib
+
+AREAS = {
+ # key: (表示名, 中心lat, 中心lng, 円の半径km, グループ)
+ "ISG_C": ("石垣島 市街・港まわり（八島・サザンゲート・新川）", 24.338, 124.155, 3.0, "八重山"),
+ "ISG_W": ("石垣島 西部（名蔵・川平・崎枝・富崎）", 24.420, 124.130, 6.0, "八重山"),
+ "ISG_N": ("石垣島 北部（伊原間〜平久保・野底・久宇良）", 24.545, 124.280, 7.5, "八重山"),
+ "ISG_E": ("石垣島 東南部（真栄里・白保・宮良・伊野田）", 24.390, 124.240, 7.0, "八重山"),
+ "ISG":   ("石垣島（場所の記載なし・船釣り含む）", 24.440, 124.200, 14.0, "八重山"),
+ "IRI":   ("西表島・西表島近海", 24.330, 123.820, 16.0, "八重山"),
+ "KOH":   ("小浜島", 24.340, 123.975, 3.5, "八重山"),
+ "TAK":   ("竹富島", 24.325, 124.088, 2.5, "八重山"),
+ "KUR":   ("黒島", 24.240, 124.010, 3.0, "八重山"),
+ "PNR":   ("新城島（パナリ）", 24.230, 123.945, 2.5, "八重山"),
+ "HTR":   ("波照間島", 24.058, 123.785, 4.0, "八重山"),
+ "HTM":   ("鳩間島", 24.475, 123.825, 2.0, "八重山"),
+ "YON":   ("与那国島", 24.460, 122.990, 7.0, "八重山"),
+ "MYK":   ("宮古島", 24.770, 125.330, 12.0, "宮古"),
+ "IRB":   ("伊良部島", 24.830, 125.190, 5.0, "宮古"),
+ "OKN_N": ("沖縄本島 北部", 26.700, 128.150, 22.0, "沖縄本島周辺"),
+ "OKN_C": ("沖縄本島 中部（中城湾・泡瀬・金武・恩納）", 26.360, 127.830, 16.0, "沖縄本島周辺"),
+ "OKN_S": ("沖縄本島 南部（糸満・那覇・知念）", 26.160, 127.700, 12.0, "沖縄本島周辺"),
+ "KRM":   ("慶良間諸島", 26.200, 127.300, 12.0, "沖縄本島周辺"),
+ "TNK":   ("渡名喜島・渡名喜沖", 26.370, 127.140, 8.0, "沖縄本島周辺"),
+}
+
+SPOTS = {
+ # key: (表示名, lat, lng, 精度 high=場所がほぼ特定 / mid=地名レベル(±1km程度), エリアキー)
+ "southgate":  ("サザンゲート（南ぬ浜町・サザンゲートブリッジ周辺）", 24.3330, 124.1530, "high", "ISG_C"),
+ "port":       ("石垣港 離島ターミナル周辺", 24.3395, 124.1560, "high", "ISG_C"),
+ "hamasaki":   ("浜崎町・浜崎マリーナ", 24.3378, 124.1455, "high", "ISG_C"),
+ "yashima":    ("八島（八島町の護岸）", 24.3352, 124.1625, "mid", "ISG_C"),
+ "tonoshiro":  ("登野城（漁港まわり）", 24.3405, 124.1705, "mid", "ISG_C"),
+ "arakawa":    ("新川（新川漁港まわり）", 24.3440, 124.1385, "mid", "ISG_C"),
+ "shinei":     ("新栄町", 24.3420, 124.1495, "mid", "ISG_C"),
+ "maezato":    ("真栄里", 24.3445, 124.1935, "mid", "ISG_E"),
+ "tadahama":   ("多田浜（宮良）", 24.3600, 124.2230, "mid", "ISG_E"),
+ "shiraho":    ("白保", 24.3640, 124.2535, "mid", "ISG_E"),
+ "inoda":      ("伊野田（伊野田漁港まわり）", 24.4705, 124.2850, "mid", "ISG_E"),
+ "ibaruma":    ("伊原間", 24.5190, 124.2870, "mid", "ISG_N"),
+ "akaishi":    ("明石", 24.5445, 124.2985, "mid", "ISG_N"),
+ "hirakubo":   ("平久保", 24.5960, 124.3150, "mid", "ISG_N"),
+ "hirano":     ("平野", 24.6040, 124.3270, "mid", "ISG_N"),
+ "kuura":      ("久宇良", 24.5640, 124.2550, "mid", "ISG_N"),
+ "nosoko":     ("野底", 24.4990, 124.2300, "mid", "ISG_N"),
+ "kabira":     ("川平", 24.4610, 124.1480, "mid", "ISG_W"),
+ "sukuji":     ("底地", 24.4555, 124.1395, "mid", "ISG_W"),
+ "sakieda":    ("崎枝", 24.4270, 124.1060, "mid", "ISG_W"),
+ "nagura":     ("名蔵・名蔵湾", 24.3960, 124.1380, "mid", "ISG_W"),
+ "kannondo":   ("観音堂（富崎）", 24.3570, 124.1250, "mid", "ISG_W"),
+ "fusaki":     ("フサキ（富崎）", 24.3645, 124.1290, "mid", "ISG_W"),
+ # ダイビングポイント（ボートで潜る場所なので、だいたいの位置）
+ "manta":      ("川平石崎 マンタスクランブル・マンタシティ（ダイビングポイント）", 24.4790, 124.1290, "mid", "ISG_W"),
+ "yoshihara":  ("吉原沖（吉原アーチ・山原など ダイビングポイント）", 24.4700, 124.1650, "mid", "ISG_W"),
+ "yonehara":   ("米原沖・米原ビーチ前（Wリーフ・キャンプ場前など）", 24.4620, 124.1900, "mid", "ISG_W"),
+ "ogamizaki":  ("御神崎沖（ダイビングポイント）", 24.4530, 124.0760, "mid", "ISG_W"),
+ "yarabuzaki": ("屋良部崎（ダイビングポイント）", 24.4270, 124.0690, "mid", "ISG_W"),
+ "osaki":      ("大崎沖（ダイビングポイント）", 24.4100, 124.0930, "mid", "ISG_W"),
+ "nagurabay":  ("名蔵湾 湾内（ダイビングポイント）", 24.4000, 124.1150, "mid", "ISG_W"),
+ "itona":      ("伊土名沖（伊土名ドーム・伊土名水路）", 24.4900, 124.2250, "mid", "ISG_N"),
+ "hirakubozaki": ("平久保崎 灯台下（ダイビングポイント）", 24.6110, 124.3200, "mid", "ISG_N"),
+ "yonara":     ("ヨナラ水道（小浜島と西表島の間）", 24.3400, 123.9300, "mid", "KOH"),
+ "uehara":     ("西表島 上原港", 24.4180, 123.7975, "high", "IRI"),
+ "kohamaport": ("小浜港（スロープ・フェリーターミナル）", 24.3455, 123.9860, "high", "KOH"),
+ "hosozaki":   ("小浜島 細崎", 24.3305, 123.9390, "mid", "KOH"),
+ "nishisanbashi": ("竹富島 西桟橋", 24.3285, 124.0855, "high", "TAK"),
+ "nikadori":   ("宮古島 荷川取漁港", 24.8065, 125.2785, "mid", "MYK"),
+ "nagayama":   ("伊良部島 長山港", 24.8270, 125.1660, "mid", "IRB"),
+ "toriike":    ("伊良部島 通り池", 24.8180, 125.1460, "mid", "IRB"),
+ "atta":       ("熱田漁港（北中城村）", 26.3110, 127.8040, "mid", "OKN_C"),
+ "awase":      ("泡瀬海岸", 26.3020, 127.8380, "mid", "OKN_C"),
+ "kin":        ("金武海岸", 26.4480, 127.9250, "mid", "OKN_C"),
+ "manzamo":    ("万座毛", 26.5055, 127.8505, "mid", "OKN_C"),
+ "makiminato": ("牧港海岸", 26.2590, 127.7130, "mid", "OKN_C"),
+ "hedo":       ("辺戸岬", 26.8710, 128.2640, "high", "OKN_N"),
+ "ginama":     ("宜名真海岸", 26.8380, 128.2440, "mid", "OKN_N"),
+ "shioya":     ("塩屋湾", 26.6640, 128.1180, "mid", "OKN_N"),
+ "chinen":     ("知念海岸", 26.1640, 127.8150, "mid", "OKN_S"),
+ "itomanikada":("糸満釣りいかだ", 26.1300, 127.6560, "mid", "OKN_S"),
+ "nishizaki":  ("西崎（糸満）", 26.1380, 127.6620, "mid", "OKN_S"),
+ "grukuzaki":  ("渡名喜島 グルク崎", 26.3740, 127.1380, "mid", "TNK"),
+}
+
+AN = "アングラーズ"
+SH = "島つりぐ 検量記録"
+SH1 = "https://shimaturigu.ti-da.net/"
+SH2 = "https://shimaturigu.ti-da.net/index_2.html"
+SH3 = "https://shimaturigu.ti-da.net/index_3.html"
+SH4 = "https://shimaturigu.ti-da.net/index_4.html"
+SH5 = "https://shimaturigu.ti-da.net/index_5.html"
+RS = "琉球新報 釣り情報"
+
+def an(i): return f"https://anglers.jp/catches/{i}"
+
+RECORDS = f"""
+2026-11-28|カライワシ|90cm|ISG||{AN}|{an(8279379)}|最終日に釣れた（レディーフィッシュ）
+2026-11-17|ギンガメアジ|21cm|ISG||{AN}|{an(8275011)}|フカセで表層
+2026-11-17|ヒメツバメウオ|17cm|ISG||{AN}|{an(8274990)}|堤防。餌はイカゲソ
+2026-11-01|ゴマモンガラ||ISG_C|southgate|{AN}|{an(8215165)}|
+2026-10-30|ムラサメモンガラ||ISG||{AN}|{an(8215421)}|旅行中のエサ釣り（アサリ）
+2026-10-29|コトヒキ||ISG||{AN}|{an(8215435)}|浅いサーフでルアー
+2026-10-29|カスミアジ||ISG||{AN}|{an(8215449)}|30匹ほどがルアーを追尾（釣れたのは別の魚）
+2026-10-17|ナミハタ|18cm|ISG||{AN}|{an(8175617)}|ワーム
+2026-10-17|ホシミゾイサキ|41cm|ISG||{AN}|{an(8172052)}|ワーム
+2026-10-13|アオヤガラ||ISG_C|southgate|{AN}|{an(8165106)}|サザンゲートブリッジの下をワームで
+2026-10-13|ハマフエフキ||ISG||{AN}|{an(8163484)}|河口
+2026-10-12|ユカタイシモチ||ISG||{AN}|{an(8163476)}|漁港
+2026-10-12|カスリイシモチ||ISG||{AN}|{an(8163470)}|漁港
+2026-10-12|アヤメエビス||ISG||{AN}|{an(8163466)}|漁港
+2026-08-15|ホシミゾイサキ||ISG||{AN}|{an(8144337)}|
+2026-09-16|マダラハタ|38cm|ISG||{AN}|{an(8144329)}|
+2026-10-07|マクブ|38cm|ISG||{AN}|{an(8144300)}|
+2026-09-20|ヤイトハタ|55cm|ISG||{AN}|{an(8088245)}|良型アーラミーバイが連発
+2026-09-17|オニカマス||ISG||{AN}|{an(8079152)}|ナブラの正体
+2026-09-18|ヤイトハタ|40cm|ISG||{AN}|{an(8079096)}|トップのドッグウォーク
+2026-09-11|ハマフエフキ|47cm|ISG||{AN}|{an(8060370)}|
+2026-09-04|マングローブジャック|30cm|ISG||{AN}|{an(8044981)}|本人ブログに「磯場で流れに乗せたら」とある
+2026-09-02|ヤイトハタ|36cm|ISG_C|southgate|{AN}|{an(8042269)}|本人ブログに「サザンゲート辺りで」とある
+2026-08-25|ゴマフエダイ|35cm|ISG||{AN}|{an(8022093)}|
+2026-08-24|ボラ|47cm|ISG||{AN}|{an(8020679)}|フカセ
+2026-08-16|オニカマス||ISG||{AN}|{an(7998884)}|
+2026-03-07|ロウニンアジ|75cm|ISG||{AN}|https://anglers.jp/areas/434|ショアから初GT（アングラーズ人気投稿）
+2026-04-21|バラフエダイ|83cm|ISG||{AN}|https://anglers.jp/areas/434|打ち込み 9.4kg（アングラーズ人気投稿）
+2026-04-09|ナンヨウカイワリ|30cm|ISG||{AN}|https://anglers.jp/areas/434|連日ナンヨウカイワリが釣れた（アングラーズ人気投稿）
+2024-09-03|タマン|65.5cm|ISG||{AN}|{an(6151813)}|打ち込み 3.2kg
+2026-09-20|オオウナギ|150cm|IRI||{AN}|{an(8088241)}|川で大型テナガエビを捕食
+2026-09-15|イシミーバイ||IRI||{AN}|{an(8074264)}|
+2026-09-29|クロヒラアジ|51cm|IRI||{AN}|{an(8120535)}|
+2026-08-04|クロヒラアジ|51cm|IRI||{AN}|{an(7966936)}|
+2026-08-16|クロヒラアジ|43cm|IRI||{AN}|{an(8000287)}|
+2026-09-09|マングローブジャック|50cm|IRI||{AN}|{an(8108072)}|
+2026-08-12|ムネアカクチビ|48cm|IRI||{AN}|{an(7987012)}|
+2026-09-15|マダラハタ|45cm|IRI||{AN}|{an(8075437)}|クランクベイト
+2026-09-13|クチナジ|33cm|IRI||{AN}|{an(8075155)}|リーフエッジでルアー
+2026-09-13|ヤマトビー|15cm|IRI||{AN}|{an(8075118)}|
+2026-09-11|メッキ|20cm|IRI||{AN}|{an(8075101)}|
+2026-09-11|ゴマフエダイ|38cm|IRI||{AN}|{an(8075086)}|干潮の磯
+2026-08-12|キツネフエフキ|44cm|IRI||{AN}|{an(7987007)}|
+2026-08-30|スジアラ|45cm|IRI||{AN}|{an(8036179)}|船のグルクン泳がせ
+2026-11-08|タマン|59cm|IRI||{AN}|{an(8252869)}|夕方1時間ちょっとで6匹
+2026-11-01|オニヒラアジ||IRI||{AN}|{an(8216374)}|夕マヅメ
+2026-08-01|ヒメフエダイ|48cm|IRI||{AN}|{an(7960941)}|
+2026-08-01|タマン|55cm|IRI||{AN}|{an(7960932)}|
+2026-07-30|ヒメフエダイ|50cm|IRI||{AN}|{an(7954486)}|
+2026-09-27|オオアオノメアラ|47cm|IRI||{AN}|{an(8116502)}|西表周辺ボートキャスティング
+2026-07-29|ガーラ|49cm|KOH|kohamaport|{AN}|{an(7951001)}|港のスロープでミノー
+2026-09-13|メッキ|35cm|KOH|kohamaport|{AN}|{an(8066748)}|港のスロープ。メッキの群れ
+2026-09-17|ヨコスジフエダイ|32cm|KOH|kohamaport|{AN}|{an(8077177)}|いつものスロープ。生エビ
+2026-11-01|メッキ|29cm|KOH||{AN}|{an(8225891)}|朝のスロープ
+2026-10-28|メッキ|26cm|KOH||{AN}|{an(8202731)}|
+2026-11-04|カマス|42cm|KOH||{AN}|{an(8225899)}|日の出から
+2026-10-31|カマス|36cm|KOH||{AN}|{an(8209946)}|
+2026-11-22|マダラハタ|37cm|KOH||{AN}|{an(8266189)}|
+2026-09-04|カマス||TAK||{AN}|{an(8052210)}|
+2026-09-02|アジ||TAK||{AN}|{an(8047017)}|
+2026-11-03|ゴマモンガラ||YON||{AN}|{an(8223440)}|
+2026-09-23|グルクン||YON||{AN}|{an(8101353)}|日暮れ前に連続
+2026-09-13|グルクン||YON||{AN}|{an(8072927)}|
+2026-11-18|グルクン||YON||{AN}|{an(8259789)}|イスズミも多数
+2026-10-30|スジブダイ||YON||{AN}|{an(8223452)}|
+2026-11-03|ヨコシマクロダイ||YON||{AN}|{an(8223436)}|
+2024-10-20|キュウセン||TAK|nishisanbashi|{AN}|{an(6331370)}|西桟橋で夕方
+2024-10-13|イシミーバイ|20cm|KOH||{AN}|{an(6298326)}|おかっぱり
+2024-09-19|カマス||KOH||{AN}|{an(6210566)}|
+2024-08-27|ヒイカ||KOH||{AN}|{an(6133033)}|
+2026-11-06|クブシミ|1.62kg|ISG_C|yashima|{SH}|{SH1}|
+2026-11-06|タマン|62cm 3.3kg|ISG_C|southgate|{SH}|{SH1}|
+2026-11-15|タマン|58cm 2.46kg|ISG_C|yashima|{SH}|{SH1}|
+2026-10-02|ロウニンアジ|95cm 12.75kg|ISG||{SH}|{SH1}|
+2026-10-03|ムネアカ|58.5cm 2.2kg|ISG_E|maezato|{SH}|{SH1}|
+2026-10-03|ナンヨウカイワリ|58cm 2.46kg|ISG_E||{SH}|{SH1}|漁場「東海岸」
+2026-10-08|タマカイ|100cm 17.59kg|ISG_C|southgate|{SH}|{SH1}|
+2026-10-15|カスミアジ|63cm 2.6kg|ISG_E|shiraho|{SH}|{SH1}|
+2026-10-17|ウムナガー|74.5cm 4.78kg|ISG_W|kabira|{SH}|{SH1}|
+2026-10-19|クルバニーアカジン|80cm 6.94kg|HTR||{SH}|{SH1}|
+2026-09-13|ミーバイ|33.5cm|ISG_C|yashima|{SH}|{SH1}|
+2026-09-13|ヤイトハタ|73.5cm 7.34kg|ISG_C|yashima|{SH}|{SH1}|
+2026-09-20|タマン|69cm 4.2kg|ISG_E|tadahama|{SH}|{SH1}|
+2026-09-20|マクブ|64cm 5.22kg|ISG_N||{SH}|{SH1}|漁場「北部」
+2026-09-21|ウムナガー|64cm 3.08kg|ISG_W||{SH}|{SH1}|漁場「西海岸」
+2026-09-25|ギンガメアジ|75cm 3.8kg|ISG_C|southgate|{SH}|{SH1}|
+2026-09-26|GT|118cm 19.28kg|ISG_E|inoda|{SH}|{SH1}|
+2026-09-27|グルクマ|42cm|ISG_C|tonoshiro|{SH}|{SH1}|
+2026-09-27|ガーラ|125cm 28.12kg|ISG_E||{SH}|{SH1}|漁場「東海岸」
+2026-09-29|ギンガメアジ|76cm 4.3kg|ISG_C|southgate|{SH}|{SH1}|
+2026-09-27|ガーラ|78.5cm 3.54kg|ISG_C|southgate|{SH}|{SH1}|
+2026-09-01|タマン|52cm|ISG_N|nosoko|{SH}|{SH1}|
+2026-09-01|ムネアカ|48.5cm|ISG_N|nosoko|{SH}|{SH1}|
+2026-09-03|アカナー|62.5cm 3.38kg|ISG_C|southgate|{SH}|{SH1}|
+2026-09-05|ウムナガー|76cm 4.88kg|ISG_C|southgate|{SH}|{SH1}|
+2026-09-08|リュウキュウスギ|80cm|ISG_C|southgate|{SH}|{SH1}|
+2026-08-04|ウムナガー|74.5cm 4.54kg|ISG_N|kuura|{SH}|{SH1}|
+2026-08-09|ガーラ|125cm 28.11kg|ISG_C|tonoshiro|{SH}|{SH1}|
+2026-08-09|ガーラ|84.5cm 8kg|ISG_N|hirano|{SH}|{SH1}|
+2026-08-11|タマン|50cm|ISG_W|fusaki|{SH}|{SH1}|
+2026-08-16|ウムナガー|64.5cm|ISG_N|kuura|{SH}|{SH1}|
+2026-08-17|メガネモチノウオ|115cm 24.72kg|ISG||{SH}|{SH1}|漁場「桜口」（場所未特定）
+2026-08-25|タマン|63cm 3.14kg|ISG_W|kabira|{SH}|{SH1}|
+2026-07-20|タマン|52.5cm|ISG_W||{SH}|{SH1}|漁場「西海岸」
+2026-07-21|タマン|65.5cm 3.18kg|ISG_C|southgate|{SH}|{SH1}|
+2026-07-28|ガーラ|120cm 22.17kg|ISG_E|shiraho|{SH}|{SH1}|
+2026-07-31|ムネアカ|49cm|ISG_N|akaishi|{SH}|{SH1}|
+2026-08-02|タマン|63cm|ISG_W|sukuji|{SH}|{SH1}|
+2026-08-02|ムネアカ|50cm|ISG_W|sukuji|{SH}|{SH1}|
+2026-08-02|アカジン|78cm 5.74kg|ISG||{SH}|{SH1}|
+2026-08-02|シマアジ|91cm 7.6kg|ISG||{SH}|{SH1}|
+2026-08-03|ミーバイ|58cm 3kg|ISG_W|kannondo|{SH}|{SH1}|
+2026-06-19|ムネアカ|63cm 3.5kg|ISG_E|inoda|{SH}|{SH2}|
+2026-06-19|タマン|65.5cm 3.34kg|ISG_E|inoda|{SH}|{SH2}|
+2026-06-20|ガーラ|59.5cm|ISG_C|southgate|{SH}|{SH2}|
+2026-06-23|タマン|51cm|ISG_E|shiraho|{SH}|{SH2}|
+2026-06-29|ムネアカ|60cm|ISG_W|kabira|{SH}|{SH2}|
+2026-06-29|カスミアジ|66.5cm 3.88kg|ISG_W|kabira|{SH}|{SH2}|
+2026-06-30|ムネアカ|53.5cm|ISG_W|fusaki|{SH}|{SH2}|
+2026-07-04|ウムナガー|65cm|ISG_W||{SH}|{SH2}|漁場「西海岸」
+2026-07-14|タマン|60cm|ISG_C|southgate|{SH}|{SH2}|
+2026-05-09|オーマチ|64cm|ISG_C|southgate|{SH}|{SH2}|
+2026-05-16|カイワリ|65cm 3.84kg|ISG_C|southgate|{SH}|{SH2}|
+2026-05-22|タマン|63cm 3.1kg|ISG_N|nosoko|{SH}|{SH2}|
+2026-05-31|マクブ|46cm|ISG_C|yashima|{SH}|{SH2}|
+2026-04-17|ムネアカ|54cm|ISG_W|kabira|{SH}|{SH2}|
+2026-04-18|ガーラ|96cm 10.8kg|ISG_C|arakawa|{SH}|{SH2}|
+2026-04-18|ウムナガー|61cm|ISG_W|kabira|{SH}|{SH2}|
+2026-04-19|タマン|62.5cm|ISG_W|fusaki|{SH}|{SH2}|
+2026-04-20|アカナー|77cm 7.8kg|ISG_N|ibaruma|{SH}|{SH2}|
+2026-04-20|GT|112cm 19.1kg|ISG_N|ibaruma|{SH}|{SH2}|
+2026-04-27|トカジャー|54cm|ISG_C|hamasaki|{SH}|{SH2}|
+2026-05-09|バラフエダイ|81cm 8.3kg|ISG_C|southgate|{SH}|{SH2}|
+2026-03-20|ガーラ|48cm|ISG_C|hamasaki|{SH}|{SH2}|
+2026-03-21|タマン|51cm|ISG_C|arakawa|{SH}|{SH2}|
+2026-03-21|ウムナガー|72cm 4kg|ISG_W|kabira|{SH}|{SH2}|
+2026-03-21|コチ|64cm|ISG_C|arakawa|{SH}|{SH2}|
+2026-03-22|ムネアカ|52cm|ISG_W|nagura|{SH}|{SH2}|
+2026-03-22|マクブ|65cm 4.94kg|ISG_C|yashima|{SH}|{SH2}|
+2026-03-26|タマン|54cm|ISG_N|ibaruma|{SH}|{SH2}|
+2026-03-30|ウムナガー|72.5cm 4.52kg|ISG_W|nagura|{SH}|{SH2}|
+2026-03-31|ガーラ|107cm 17.36kg|ISG_E|maezato|{SH}|{SH2}|
+2026-03-03|ウムナガー|63cm|ISG_N||{SH}|{SH3}|漁場「北部」
+2026-03-03|オニヒラアジ|63.5cm 6.88kg|ISG_N||{SH}|{SH3}|漁場「北部」
+2026-03-06|ガーラ|120cm 23.85kg|ISG_N|akaishi|{SH}|{SH3}|
+2026-03-08|カーシビー|72cm 6.1kg|ISG_C|southgate|{SH}|{SH3}|
+2026-03-09|タマン|57.5cm|ISG_N|ibaruma|{SH}|{SH3}|
+2026-03-16|マクブ|53cm 3.3kg|ISG_C|yashima|{SH}|{SH3}|
+2026-03-10|トカジャー|67cm 4.78kg|ISG_N||{SH}|{SH3}|漁場「北部」
+2026-03-13|コガネシマアジ|70cm 4.04kg|ISG_C|hamasaki|{SH}|{SH3}|
+2026-02-21|ムネアカ|58cm|ISG_W|sakieda|{SH}|{SH3}|
+2026-02-22|GT|103cm 15.56kg|ISG_C|arakawa|{SH}|{SH3}|
+2026-02-24|タマン|61cm|ISG_N|ibaruma|{SH}|{SH3}|
+2026-02-26|タマン|55cm|ISG_N|ibaruma|{SH}|{SH3}|
+2026-02-27|カーエー|44.2cm 2.08kg|ISG_N||{SH}|{SH3}|漁場「北部」
+2026-02-27|ムネアカ|66.5cm 4.5kg|ISG_W|sakieda|{SH}|{SH3}|
+2026-03-01|タマン|49.5cm|ISG_N|kuura|{SH}|{SH3}|
+2026-03-01|アオリイカ|700g|ISG_C|arakawa|{SH}|{SH3}|
+2026-02-16|リュウキュウアカヒメジ|51.1cm|ISG||{SH}|{SH3}|漁場「石垣沖」
+2026-02-17|タマン|64cm 3.88kg|ISG_W|nagura|{SH}|{SH3}|
+2026-01-26|タマン|60cm|ISG_E|inoda|{SH}|{SH3}|
+2026-01-28|アオリイカ|1.68kg|ISG_C|southgate|{SH}|{SH3}|
+2026-01-29|タマン|62cm|ISG_W||{SH}|{SH3}|漁場「西海岸」
+2026-01-31|ガラサーミーバイ|55cm 3.52kg|ISG_C|hamasaki|{SH}|{SH3}|
+2026-02-02|タマン|62cm 3.22kg|ISG_W|sakieda|{SH}|{SH3}|
+2026-01-12|アオリイカ|740g|ISG_W|sakieda|{SH}|{SH3}|
+2026-01-12|クブシミ|2.24kg|ISG_W|sakieda|{SH}|{SH3}|
+2026-01-17|クブシミ|3.16kg|ISG_N|hirakubo|{SH}|{SH3}|
+2026-01-18|アオリイカ|940g|ISG_C|southgate|{SH}|{SH3}|
+2025-12-21|シマアジ|36cm|ISG_C|hamasaki|{SH}|{SH3}|
+2026-01-02|アオリイカ|720g|ISG_C|tonoshiro|{SH}|{SH3}|
+2025-11-25|トカジャー|58cm|ISG_C|hamasaki|{SH}|{SH4}|
+2025-11-25|コガネシマアジ|72.5cm 4.34kg|ISG_C|hamasaki|{SH}|{SH4}|
+2025-12-05|トカジャー|46.5cm|ISG_E|inoda|{SH}|{SH4}|
+2025-12-09|コガネシマアジ|61.5cm|ISG_C|hamasaki|{SH}|{SH4}|
+2025-10-11|カライワシ|92cm|ISG_C|yashima|{SH}|{SH4}|
+2025-11-09|オニヒラアジ|60.5cm|ISG_E|inoda|{SH}|{SH4}|
+2025-11-09|コガネシマアジ|72.5cm 4.54kg|ISG_C|hamasaki|{SH}|{SH4}|
+2025-11-17|トカジャー|63.5cm 3.5kg|ISG_C|southgate|{SH}|{SH4}|
+2025-09-29|ウムナガー|69.5cm|ISG_E||{SH}|{SH4}|漁場「東海岸」
+2025-10-02|ガーラ|95cm 11.36kg|ISG_W|nagura|{SH}|{SH4}|
+2025-10-02|マクブ|63cm 4.64kg|ISG_C|port|{SH}|{SH4}|漁場「石垣港」
+2025-10-02|アカジン|75.5cm 5.34kg|ISG_C|port|{SH}|{SH4}|漁場「石垣港」
+2025-10-11|シルイユー|63cm|ISG||{SH}|{SH4}|漁場「石垣沖」
+2025-09-06|タマン|70cm 4.3kg|ISG_C|southgate|{SH}|{SH4}|
+2025-09-13|ガーラ|120cm 20.29kg|ISG_N||{SH}|{SH4}|漁場「北部」
+2025-09-15|ガーラ|138cm 39.55kg|ISG_C|southgate|{SH}|{SH4}|
+2025-09-20|ガーラ|127cm 29.26kg|ISG_C|arakawa|{SH}|{SH4}|
+2025-08-16|オニヒラアジ|69cm|ISG_C|tonoshiro|{SH}|{SH4}|
+2025-08-17|ガーラ|130cm 27.85kg|ISG_C|southgate|{SH}|{SH4}|
+2025-08-23|カマジー|106cm 14.81kg|ISG_C|arakawa|{SH}|{SH4}|
+2025-08-25|マクブ|64cm 5.4kg|ISG_E|inoda|{SH}|{SH4}|
+2025-08-29|カスミアジ|76.5cm 4.64kg|ISG_C|yashima|{SH}|{SH4}|
+2025-08-30|カーシビー|73cm 4.5kg|ISG_C|southgate|{SH}|{SH4}|
+2025-08-31|ガーラ|117.5cm 25kg|ISG_C|yashima|{SH}|{SH4}|
+2025-08-31|ガーラ|100.5cm 14.18kg|ISG_C|arakawa|{SH}|{SH4}|
+2025-08-31|ウムナガー|72cm 4.24kg|ISG_N|nosoko|{SH}|{SH4}|
+2025-09-01|GT|118cm 23.17kg|ISG_W|nagura|{SH}|{SH4}|
+2025-08-14|タマン|71.5cm|ISG_C|southgate|{SH}|{SH4}|
+2025-08-01|GT|110cm 19.92kg|ISG_C|southgate|{SH}|{SH4}|
+2025-06-26|タマン|56.5cm|ISG_C|southgate|{SH}|{SH5}|
+2025-06-27|タマン|52.5cm|ISG_C|tonoshiro|{SH}|{SH5}|
+2025-06-28|テングハギ|32.5cm|ISG_C|tonoshiro|{SH}|{SH5}|
+2025-06-28|ナミハタ|23cm|ISG_C|tonoshiro|{SH}|{SH5}|
+2025-07-03|タマン|59.5cm|ISG_C|arakawa|{SH}|{SH5}|
+2025-06-03|カーシビー|83cm 7.1kg|ISG_N|ibaruma|{SH}|{SH5}|
+2025-06-15|カンムリブダイ|48cm|ISG_C|shinei|{SH}|{SH5}|
+2025-06-15|タマン|57cm|ISG_W|kannondo|{SH}|{SH5}|
+2025-06-22|キツネフエフキ|65cm|ISG_C|southgate|{SH}|{SH5}|
+2025-05-24|ウムナガー|64cm|ISG_C|yashima|{SH}|{SH5}|
+2025-05-27|ガーラ|115cm 23.05kg|ISG_E||{SH}|{SH5}|漁場「東海岸」
+2025-05-25|カーエー|42.5cm|ISG_C|port|{SH}|{SH5}|
+2025-05-25|カーエー|40cm|ISG_C|port|{SH}|{SH5}|漁場「ターミナル」
+2025-05-25|カーエー|42cm|ISG_N||{SH}|{SH5}|漁場「北部」
+2025-05-25|カーエー|45cm 2.44kg|ISG_C|yashima|{SH}|{SH5}|
+2025-05-19|トカジャー|43.7cm|ISG_C|yashima|{SH}|{SH5}|
+2025-05-22|タマン|49.5cm|ISG_N|nosoko|{SH}|{SH5}|
+2025-04-19|ムネアカ|46.5cm|IRI||{SH}|{SH5}|
+2025-04-19|ガーラ|85.5cm 6.3kg|ISG_E|inoda|{SH}|{SH5}|
+2025-04-20|アオリイカ|900g|KOH||{SH}|{SH5}|
+2025-04-22|マクブ|65cm 4.38kg|ISG_W|kannondo|{SH}|{SH5}|
+2025-04-24|カスミアジ|80cm 7.68kg|ISG_C|southgate|{SH}|{SH5}|
+2025-04-27|タマン|46cm|ISG_C|arakawa|{SH}|{SH5}|
+2025-05-02|アオリイカ|2.5kg|ISG_C|yashima|{SH}|{SH5}|
+2025-05-02|ガーラ|121cm 25.2kg|ISG_C|yashima|{SH}|{SH5}|
+2026-02-02|タマン|50cm|ISG_C|port|ぱんだまんの釣りブログ|https://pandamanwp.com/kobanashi/1291/|離島ターミナル周辺でライトブッコミ（記事日付）
+2026-02-02|ヤイトハタ|48cm|ISG_C|port|ぱんだまんの釣りブログ|https://pandamanwp.com/kobanashi/1291/|離島ターミナル周辺でライトブッコミ（記事日付）
+2009-03-30|ムネアカクチビ|76cm 7.1kg|ISG_C|southgate|{RS}|https://ryukyushimpo.jp/news/prentry-143858.html|サザンゲート埋立地南側。当時の県記録（古い記録）
+2026-11-18|アオリイカ||ISG||X（@poppafish2）|https://x.com/poppafish2/status/2122605325677437052|
+2026-11-10|スジアラ||ISG||つり具のブンブン|https://bunbun-fishing.com/fishing/221356/|石垣島遠征 GTキャスティング（タカサゴ・ウメイロ等も）
+2026-11-03|ロウニンアジ|約60cm|ISG||つり具のブンブン|https://bunbun-fishing.com/fishing/221374/|湾になったシャローフラット、満潮でも膝上の水深。PE0.6でGTをランディング（マゴチも）
+2026-11-10|オオクチユゴイ||ISG||つり具のブンブン|https://bunbun-fishing.com/fishing/221377/|渓流のオーバーハング
+2026-10-31|ミナミクロダイ|40cm|ISG||つり具のブンブン|https://bunbun-fishing.com/fishing/221104/|湾奥のシャローフラット（膝くらいの水深）。シャッドで底を巻く
+2026-10-31|マゴチ||ISG||つり具のブンブン|https://bunbun-fishing.com/fishing/221104/|同じシャローフラット。膝下の水深でも60cm級が出るとのこと
+2026-10-31|コトヒキ||ISG||つり具のブンブン|https://bunbun-fishing.com/fishing/221104/|同じシャローフラット
+2026-10-31|オニカマス||ISG||つり具のブンブン|https://bunbun-fishing.com/fishing/221104/|同じシャローフラット
+2026-10-31|ゴマフエダイ||ISG||つり具のブンブン|https://bunbun-fishing.com/fishing/221104/|同じシャローフラット
+2026-11-04|ギンガメアジ||ISG||つり具のブンブン|https://bunbun-fishing.com/fishing/221090/|船からGTキャスティング
+2026-11-04|シイラ||IRI||つり具のブンブン|https://bunbun-fishing.com/fishing/221071/|西表〜石垣 GTキャスティング便
+2026-11-02|アカジン||ISG||ファミリーフィッシング悠（釣り船ブログ）|https://ameblo.jp/familyfishing-yuu/entry-12983407058.html|船の泳がせ（グルクンも）
+2026-10-26|ムルー||ISG||ファミリーフィッシング悠（釣り船ブログ）|https://ameblo.jp/familyfishing-yuu/entry-12982775812.html|五目釣り。セミホウボウも
+2026-11-29|ガーラ||ISG||X（@ukiwa85）|https://x.com/ukiwa85/status/2126827597443338480|
+2026-11-24|チャイロマルハタ||ISG||X（@nunujirou）|https://x.com/nunujirou/status/2125002939291107704|カヤック。メッキ・ムラサメモンガラ・マングローブジャック・ミナミクロダイも
+2026-11-05|ガーラ||ISG||Instagram|https://www.instagram.com/p/DfUiQTyHyiA/|大きめの漁港とサーフでルアー（ミーバイも）
+2026-11-05|グルクン||ISG||ファミリーフィッシング悠（釣り船ブログ）|https://ameblo.jp/familyfishing-yuu/entry-12983716603.html|
+2026-10-31|ガーラ||ISG||YouTube BI.channel|https://www.youtube.com/watch?v=EJmW0ZUYsN8|砂浜で
+2026-10-08|アカジン||ISG||YouTube いそむつ|https://www.youtube.com/watch?v=hLbiIBRWGpw|ジギング
+2026-10-08|ガーラ||ISG||X（@Ryo_ARX_7）|https://x.com/Ryo_ARX_7/status/2108072199458529525|チヌも
+2026-10-06|ミーバイ||ISG||ファミリーフィッシング悠（釣り船ブログ）|https://ameblo.jp/familyfishing-yuu/entry-12980800412.html|ジギング
+2026-10-30|グルクン||TAK||ファミリーフィッシング悠（釣り船ブログ）|https://ameblo.jp/familyfishing-yuu/entry-12983120265.html|石垣〜竹富沖
+2026-09-29|ミナミクロダイ||ISG||YouTube 釣りボンバー|https://www.youtube.com/watch?v=08pvlB__bns|チニング
+2026-09-15|アカナー||ISG||Instagram|https://www.instagram.com/p/DdRsTs_SY3E/|打ち込みタマン狙いで
+2026-11-07|アカジン||IRI||X（@0420_jp 西表の船）|https://x.com/0420_jp/status/2119068653283094846|
+2026-11-06|マングローブジャック||IRI||X（@namagusana）|https://x.com/namagusana/status/2118446669926969762|台風明け
+2026-10-05|ウメイロ||IRI||X（@0420_jp 西表の船）|https://x.com/0420_jp/status/2106766259799175406|クルバニーアカジンも
+2026-08-01|ガーラ|50cm|IRI|uehara|Instagram|https://www.instagram.com/reel/DbfS0KQSFzj/|上原港で大ボイル
+2026-07-23|ウメイロ||IRI||X（@0420_jp 西表の船）|https://x.com/0420_jp/status/2080278154153971870|グルクン泳がせ
+2026-06-23|メッキ||IRI||キャスティング釣果|https://castingnet.jp/shop/choka_detail.php?s=52&no=5260492|漁港・サーフ（ガーラ35〜58cm）
+2026-06-23|オオクチユゴイ||IRI||キャスティング釣果|https://castingnet.jp/shop/choka_detail.php?s=52&no=5260526|河川・河口（ミナミクロダイも）
+2026-04-14|ロウニンアジ||IRI||X（@polarbear8848）|https://x.com/polarbear8848/status/2044013620435267993|
+2026-04-08|カンパチ||IRI||X（@0420_jp 西表の船）|https://x.com/0420_jp/status/2041865325516628022|港から20分
+2026-03-15|ターポン||IRI||X（@kazamiiiii）|https://x.com/kazamiiiii/status/2033156838750113855|メッキ・ロウニンアジも
+2026-03-31|マングローブジャック||IRI||Instagram|https://www.instagram.com/p/DWfcefNk8ew/|
+2026-04-15|カンモンハタ||HTR||Instagram|https://www.instagram.com/p/DXHTtApE96o/|チャイロマルハタ・カスミアジ・イシミーバイも（黒島でも）
+2026-10-15|GT||HTR||X（@kaitakufishing）|https://x.com/kaitakufishing/status/2110497999067726209|石垣・波照間GT釣行
+2026-09-27|キハダマグロ||HTR||X（@queserasera_olg）|https://x.com/queserasera_olg/status/2104085098899624361|堤防
+2024-08-20|ガーラ||HTR||つりぐのぞうさん|https://turigunozousan.ti-da.net/e12780275.html|大型ロウニンアジ（ヤマトビー・タマン・カイワリも）
+2024-08-04|ガーラ||HTR||YouTube ハイサイ探偵団|https://www.youtube.com/watch?v=-XR02E10efk|沖堤防（ミーバイも）
+2024-08-08|カスミアジ||HTR||YouTube ハイサイ探偵団|https://www.youtube.com/watch?v=6WaTUz47k4E|磯で泳がせ
+2026-07-17|カスミアジ|80cm超|HTM||X（@VgxHD2xSsNGpSqx）|https://x.com/VgxHD2xSsNGpSqx/status/2077837705300550039|10kgオーバー
+2024-08-30|アカジン||HTM||Instagram|https://www.instagram.com/p/C_S6_7tP5DD/|
+2026-05-05|オニヒラアジ||KOH||YouTube You Da Fish|https://www.youtube.com/watch?v=fdNp_sbnQ5g|おかっぱり
+2026-05-05|ミーバイ||KOH||YouTube You Da Fish|https://www.youtube.com/watch?v=J_wUbtgADdY|ボート（フエダイ・フエフキダイも）
+2025-05-12|スジアラ||KOH||Instagram|https://www.instagram.com/p/DJi9rRETMTr/|リーフキャスティング
+2024-08-20|カライワシ||KOH|kohamaport|Instagram|https://www.instagram.com/reel/C-4qtCUS-z3/|小浜島フェリーターミナル
+2024-06-23|アジ||KOH||YouTube kaninice|https://www.youtube.com/watch?v=lXQpFV4TX70|堤防アジング
+2025-09-19|カイワリ||TAK||YouTube 釣りボンバー|https://www.youtube.com/watch?v=VFcozGoD20g|ショアから
+2025-10-16|オニヒラアジ||TAK||ホリホリ暮らし（ブログ）|https://ameblo.jp/p-pan/entry-12938810215.html|
+2026-07-13|カンパチ||YON||YouTube XESTATV|https://www.youtube.com/watch?v=mSBVti4iC1c|ジギング
+2026-08-13|カスミアジ||YON||X（@fishing_wave）|https://x.com/fishing_wave/status/2087882695129096326|アカナーも
+2026-07-04|カジキ||YON||与那国島国際カジキ釣り大会（YouTube）|https://www.youtube.com/watch?v=CaupKXCG2uc|第37回大会
+2026-06-14|カスミアジ||YON||X（@fishing_wave）|https://x.com/fishing_wave/status/2066066515359871157|メタルジグ
+2026-05-22|クチナジ||YON||X（@FISHING_TOSHI）|https://x.com/FISHING_TOSHI/status/2057707845941112852|シャローリーフ
+2026-05-22|アカジン||YON||X（@drpetcare）|https://x.com/drpetcare/status/2057371577407422886|
+2026-04-17|カンモンハタ||YON||X（@islandfisher_s2）|https://x.com/islandfisher_s2/status/2045101743470739605|宿近くの漁港でライトゲーム（クロダイも）
+2026-04-02|カンパチ||YON||Instagram|https://www.instagram.com/p/DWlTD7fieL6/|
+2026-02-22|ナンヨウカイワリ||YON||X（@fishing_wave）|https://x.com/fishing_wave/status/2025526556198920498|カンモンハタも
+2025-05-27|カスミアジ||YON||Instagram|https://www.instagram.com/p/DKI9UgUy7cY/|港でルアー（ガーラも）
+2026-11-20|アオリイカ||MYK||X（@hibi_botty）|https://x.com/hibi_botty/status/2123326473050435666|
+2026-11-06|アオリイカ||MYK||X（@islandfisher_s2）|https://x.com/islandfisher_s2/status/2118566306446557579|イシフエダイなども
+2026-11-02|メッキ||MYK||Instagram|https://www.instagram.com/p/DfM2c1WSuGV/|ルアー
+2026-10-31|ムネアカクチビ||MYK||Instagram|https://www.instagram.com/p/DfH9IqsSnVY/|夜釣り（タマンも）
+2026-10-12|トカジャー||MYK||YouTube ぬかぬか|https://www.youtube.com/watch?v=zRnggC824-I|
+2026-10-27|カンパチ||MYK||Instagram|https://www.instagram.com/reel/De_RrzkJ7Tl/|船
+2026-09-25|カイワリ||MYK||YouTube ぬかぬか|https://www.youtube.com/watch?v=3Y0JVF4qBjI|夕日に向かってルアー
+2026-09-22|ヤガラ||MYK||X（@islandfisher_s2）|https://x.com/islandfisher_s2/status/2101960357174780399|サーフ
+2026-09-18|イシミーバイ||MYK||YouTube ぬかぬか|https://www.youtube.com/watch?v=_zufheEldHI|
+2026-09-07|ムネアカクチビ||MYK||X（@islandfisher_s2）|https://x.com/islandfisher_s2/status/2096862786756477241|アオリイカも
+2026-09-05|カンモンハタ||MYK||X（@islandfisher_s2）|https://x.com/islandfisher_s2/status/2096195340840169626|風裏の漁港
+2026-09-01|ロウニンアジ||MYK||Instagram|https://www.instagram.com/p/DctGUYByg5m/|ルアー
+2026-08-30|カスミアジ||MYK||X（@UmiMiyakojima）|https://x.com/UmiMiyakojima/status/2093609504541917685|アオリイカも
+2026-08-29|ミナミクロダイ||MYK||YouTube つーさく|https://www.youtube.com/watch?v=lxftZcH7v4Q|漁港でルアー
+2025-01-05|グルクマ||MYK|nikadori|YouTube チャトゥーラ|https://www.youtube.com/watch?v=kgL_TQhXtYc|荷川取漁港でフカセ
+2026-03-10|ミナミクロダイ||IRB||YouTube つーさく|https://www.youtube.com/watch?v=pn1MKxFX26M|
+2025-04-30|マクブ||IRB||YouTube チャトゥーラ|https://www.youtube.com/watch?v=FOonpFNwodc|フカセ（タマン・カーエー・ガーラも）
+2025-03-11|カンパチ||IRB||Instagram|https://www.instagram.com/p/DHCdMT7SHtC/|船（ミーバイ・ムロアジも）
+2025-01-12|カジキ||IRB|toriike|YouTube フィッシングシーサー宮古島|https://www.youtube.com/watch?v=l69SIbnjxAs|通り池で狙う（釣果の有無は動画内）
+2024-12-29|グルクマ||IRB|nagayama|YouTube チャトラの休日|https://www.youtube.com/watch?v=9utKv0qgOBM|長山港
+2024-10-15|アカナー||IRB||YouTube フィッシングシーサー宮古島|https://www.youtube.com/watch?v=nOKwkZ_lPhU|フカセ
+2026-11-18|バショウカジキ|23kg|OKN_C||{RS}|https://ryukyushimpo.jp/news/entry-5617528.html|中城湾。浜漁港から出船、テンヤ
+2026-11-21|チヌ|210g|OKN_N|shioya|{RS}|https://ryukyushimpo.jp/news/entry-5617528.html|がま磯大会 沖縄地区予選
+2026-11-27|マクブ|4.9kg|OKN_S|nishizaki|{RS}|https://ryukyushimpo.jp/news/entry-5617528.html|記事見出しより（記事日付）
+2026-11-18|ヤイトハタ|39.4kg|KRM||{RS}|https://ryukyushimpo.jp/news/entry-5608692.html|慶良間沖。グルクン泳がせ（オーマチ・アカジン・カツオも）
+2026-11-04|クルバニーアカジン|86cm 6.8kg|TNK|grukuzaki|{RS}|https://ryukyushimpo.jp/sports/entry-5599552.html|磯。イスズミ入れ食い、カスミアジ・トカジャーも
+2026-10-31|チンシラー|45.4cm|OKN_C|atta|{RS}|https://ryukyushimpo.jp/sports/entry-5591692.html|チヌ仕掛け
+2026-11-01|タマン|70cm 4.09kg|OKN_C||{RS}|https://ryukyushimpo.jp/sports/entry-5591692.html|海中道路〜浜比嘉・平安座・宮城・伊計の大会 優勝魚
+2026-10-30|ロウニンアジ|24kg|OKN_S|chinen|{RS}|https://ryukyushimpo.jp/sports/entry-5582886.html|記事日付
+2026-10-23|バショウカジキ|271cm|OKN_C|manzamo|{RS}|https://ryukyushimpo.jp/sports/entry-5573427.html|記事日付。ルアー
+2026-10-09|ロウニンアジ|125cm 29.65kg|OKN_C|kin|{RS}|https://ryukyushimpo.jp/sports/entry-5560163.html|堤防から打ち込み
+2026-09-12|クルバニーアカジン|73.5cm 6.06kg|OKN_N|hedo|{RS}|https://ryukyushimpo.jp/sports/entry-5544637.html|荒磯で2匹
+2026-09-20|ロウニンアジ|137cm 36.35kg|OKN_N|ginama|{RS}|https://ryukyushimpo.jp/sports/entry-5533058.html|荒磯でカツオの泳がせ
+2026-09-26|タマン|66cm 3.55kg|OKN_C|awase|{RS}|https://ryukyushimpo.jp/sports/entry-5533058.html|バトルカップタマン王座決定戦 2位
+2026-09-16|ナミフエダイ|64cm 4.98kg|KRM||{RS}|https://ryukyushimpo.jp/sports/entry-5523878.html|通称「奥武の6番」でフカセ（アカナー連発・オーマチも）
+2026-08-24|オーマチ|93cm 8.7kg|OKN_S||{RS}|https://ryukyushimpo.jp/sports/entry-5517081.html|糸満沖の流し釣り（ムルー・シルイユーも）
+2026-08-14|タマン|72cm 4.25kg|OKN_S|itomanikada|{RS}|https://ryukyushimpo.jp/play/entry-5507986.html|フカセ（ミーバイ55cmも）
+2026-08-29|ロウニンアジ|127.5cm 25.4kg|OKN_C||{RS}|https://ryukyushimpo.jp/sports/entry-5498441.html|うるま市の海岸でタマン狙いに
+2026-08-14|ミミジャー|1.2kg|TNK||{RS}|https://ryukyushimpo.jp/sports/entry-5488060.html|渡名喜沖の夜釣り（グルクン・タマン・ギンガメアジ・アカジンも）
+2026-08-02|クルバニーアカジン|7.95kg|TNK||{RS}|https://ryukyushimpo.jp/sports/entry-5473758.html|スーガマー（渡名喜沖）の泳がせ（アカジン・オーマチも）
+2026-08-06|ロウニンアジ|130cm 33kg|OKN_C|awase|{RS}|https://ryukyushimpo.jp/play/entry-5461409.html|打ち込み
+2026-07-21|カマサー|165cm 22kg|KRM||{RS}|https://ryukyushimpo.jp/play/entry-5441939.html|磯「ナカチンジ」（ウメイロモドキ入れ食い）
+2026-07-20|ロウニンアジ|130cm 31.85kg|OKN_C|makiminato|{RS}|https://ryukyushimpo.jp/play/entry-5419121.html|アオリイカを餌に
+2026-07-17|タチウオ|180cm|OKN_C||{RS}|https://ryukyushimpo.jp/play/entry-5403345.html|恩納沖 水深300m
+2026-07-04|ロウニンアジ|14.45kg|OKN_C|awase|{RS}|https://ryukyushimpo.jp/play/entry-5393679.html|打ち込み（タマン55cmも）
+2026-07-05|オーマチ|7.04kg|TNK||{RS}|https://ryukyushimpo.jp/play/entry-5379914.html|グルクン釣り大会 大物賞（ウメイロモドキも）
+2026-07-05|カイワリ|5.68kg|OKN_C||{RS}|https://ryukyushimpo.jp/play/entry-5379914.html|読谷沖
+2026-06-27|チンシラー|50cm 2.19kg|OKN_C|awase|{RS}|https://ryukyushimpo.jp/play/entry-5363052.html|ガーラ狙いのワーム（ガーラ30〜40cmも）
+2026-06-19|タマン|74.5cm 5.11kg|OKN_S||{RS}|https://ryukyushimpo.jp/play/entry-5340421.html|糸満海岸
+"""
+
+
+# 写真と、写っている背景のメモ（場所を自分で絞り込むための手がかり）。キーは記録のURL。
+# basis: その記録の場所がどう決まったか（投稿文 / 写真 / 店の検量記録 など）
+CF = "https://d2y21t85kjqjvu.cloudfront.net/result/"
+EXTRA = {
+ an(7998884): {"photo": CF+"10973182/41f25a24-14e0-4ef1-bf85-89332f155c06.jpg", "bg": "細かい白砂の砂浜の上。サーフかビーチ", "shallow": True},
+ an(8020679): {"photo": CF+"11005543/30ab8aae-25d6-438b-84a4-59b61f47964c.jpg", "bg": "コンクリート護岸の上"},
+ an(8022093): {"photo": CF+"11007597/3ea4f1fd-a6a3-4043-9e4b-0483709d9a04.jpg", "bg": "粗い砂・小石の地面（浜か岸の地面）"},
+ an(8042269): {"photo": CF+"11037270/917e56cc-aebe-4236-8507-9560c5b8353a.jpg", "bg": "白い砂にサンゴ片と打ち上げ海藻。浜の上", "shallow": True, "basis": "本人のブログ（zuzu-days.blogspot.com）"},
+ an(8044981): {"photo": CF+"11041177/ed54f96f-8c7d-4501-9eb3-99cb58865f1a.jpg", "bg": "泥をかぶった岩と礫。磯か河口付近の岩場", "shallow": True, "basis": "本人のブログ（zuzu-days.blogspot.com）"},
+ an(8060370): {"photo": CF+"11063968/3214f018-ae83-4180-a8c9-45c8b1a61bd6.jpg", "bg": "夜、コンクリートの堤防・護岸"},
+ an(8079096): {"photo": CF+"11091590/3f2f2445-7d2a-4a12-9e77-f965d4481cef.jpg", "bg": "穏やかな浅い入り江の砂浜に立ち込み。遠景に低い緑の林と対岸の砂浜。湾奥か河口のシャローに見える", "shallow": True},
+ an(8079152): {"photo": CF+"11091668/37f738eb-e90d-4f7c-ac64-b7072cc4fb63.jpg", "bg": "赤茶色の土・砂利の地面"},
+ an(8088245): {"photo": CF+"11104998/a3465527-dc6d-4759-b52a-fc5591a08868.jpg", "bg": "黒っぽい岩（フジツボ付き）の磯か消波ブロック"},
+ an(8144300): {"photo": CF+"11187971/eb99ccee-c893-4e37-a6a4-50987b91b357.jpg", "bg": "コンクリート護岸"},
+ an(8144329): {"photo": CF+"11188010/95e0d64a-d9e6-48de-9f64-e82e4bbc127b.jpg", "bg": "コンクリート護岸"},
+ an(8144337): {"photo": CF+"11188018/6adc2b3d-2bd0-4242-ad3e-9e2eec5d4ecf.jpg", "bg": "灰色の石灰岩の岩の上、脇に草。自然の磯"},
+ an(8163466): {"photo": CF+"11216044/d0f2ca3a-1a19-4ecb-9395-5eadce6d974b.jpg", "bg": "赤みのある骨材が混じった舗装（漁港の岸壁）。同じ日の3匹とも同じ舗装"},
+ an(8163470): {"photo": CF+"11216050/0efb7849-9fdc-4b82-a9cf-0dc28487f4af.jpg", "bg": "赤みのある舗装（漁港の岸壁）"},
+ an(8163476): {"photo": CF+"11216059/ae27363b-4749-4e4f-bba7-2bcb7f16df7c.jpg", "bg": "赤みのある舗装と草（漁港の岸壁の端）"},
+ an(8163484): {"photo": CF+"11216070/d7b6ad8d-a143-4aa4-aee6-caa8005a3cd6.jpg", "bg": "夜、丸い小石の礫浜に緑の海藻。河口の礫浜", "shallow": True},
+ an(8165106): {"photo": CF+"11218442/cab7ba08-eb18-49c6-8114-017ec3b081a1.jpg", "bg": "持ち帰り後の写真（背景の手がかりなし）", "basis": "投稿文（サザンゲートブリッジの下）"},
+ an(8172052): {"photo": CF+"11228536/2dc565e4-c0b1-4481-bc67-ea198c8124fb.jpg", "bg": "夜、コンクリートの地面"},
+ an(8175617): {"photo": CF+"11233680/e4b763ab-b980-45ce-a602-45b119fe7c14.jpg", "bg": "コンクリートの地面"},
+ an(8215165): {"photo": CF+"11291795/9b767056-8ebe-4be3-b074-9806dec41cb8.jpg", "bg": "石積み護岸の足元に透明な浅場。背景に青いアーチ橋（サザンゲートブリッジに見える）と白い建物群", "shallow": True, "basis": "写真の背景（橋の形）から推定"},
+ an(8215421): {"photo": CF+"11292185/5c420056-85da-420a-80e4-7d9d4e338a91.jpg", "bg": "白い砂浜の上", "shallow": True},
+ an(8215435): {"photo": CF+"11292208/ed826fc5-fc1a-44b7-aad9-be4241d01114.jpg", "bg": "とても浅いサーフ。夕方、遠景に低い林の岬", "shallow": True},
+ an(8215449): {"photo": CF+"11292229/46acc470-1e3e-4871-a46c-b88f15ed05a2.jpg", "bg": "粒の粗い岩かコンクリート"},
+ an(8274990): {"photo": CF+"11380642/f1b6bdfa-b3b4-4622-8d94-47d006e18ba2.jpg", "bg": "夜、堤防のコンクリート"},
+ an(8275011): {"photo": CF+"11380670/8d9f5d68-cabe-4655-8cea-4481a90cd623.jpg", "bg": "夜、堤防のコンクリート（ヒメツバメウオと同じ場所）"},
+ an(8279379): {"photo": CF+"11387118/4bcf9c94-2e2e-4b1e-a802-6e1b53281e08.jpg", "bg": "夜、岸辺の草むらの上"},
+ "https://bunbun-fishing.com/fishing/221104/": {"photo": "https://bunbun-fishing.com/wp/wp-content/uploads/2026/11/DSC_0002_BURST20261031141533043_COVER.jpg", "bg": "岸は枯れ草と低木、砂地に流木や枯れ枝、オレンジ色の落ち葉。湾奥で膝くらいの水深のフラット", "shallow": True},
+ "https://bunbun-fishing.com/fishing/221374/": {"photo": "https://bunbun-fishing.com/wp/wp-content/uploads/2026/11/DSC_0000_BURST20261103152155618-rotated.jpg", "bg": "10/31と同じ湾のシャローフラット（本文より）", "shallow": True},
+}
+# ---- 目撃情報（ダイビング・シュノーケルで「〇〇がいた」）----
+# 1行 = "日付(空=定番・日付なし)|生き物（、区切り）|エリア|スポット(空可)|情報源|URL|メモ|写真ファイル(あくあの時間のみ・空可)"
+# 1行に書いた生き物は1種ずつ別の記録になる。ゲストの名前は載せない。
+from urllib.parse import quote
+AQ = "あくあの時間 ダイビングログ"
+MD = "マリンダイビング 石垣島スポットガイド"
+MDU = "https://marinediving.com/area/okinawa/ishigaki/divingspot/"
+def aq(slug): return "https://aqua-diving.com/" + quote(slug) + "/"
+AQIMG = "https://aqua-diving.com/wp-content/uploads/"
+SIGHTINGS = f"""
+2026-11-28|アカククリ|ISG_W|osaki|{AQ}|{aq('北風に負けずに楽しんできました')}|大崎方面で魚の群れ|2026.11.28.03.jpg
+2026-11-28|ネムリブカ、デバスズメダイ、アナジャコの仲間|ISG_W|nagurabay|{AQ}|{aq('北風に負けずに楽しんできました')}|名蔵湾へ移動して|2026.11.28.03.jpg
+2026-11-27|イソマグロ、ホワイトチップシャーク、スカシテンジクダイ、ニシキブダイ、シンジュタマガシラ、フタスジタマガシラ|ISG_W||{AQ}|{aq('天気予報がいい方向にハズレてグッドx2')}|ポイント名の記載なし（大物狙いのポイント。ニシキブダイは幼魚）|2026.11.27.02.jpg
+2026-11-26|アカククリ、キンメモドキ、ノコギリダイ、ハナゴンベ、オドリハゼ|ISG_W||{AQ}|{aq('降水量多いけど透明度good')}|ポイント名の記載なし。キンメモドキの群れが育っている|2026.11.26.02.jpg
+2026-11-16|ウミガメ、クマノミ|ISG_W||{AQ}|{aq('母娘で海遊び')}|シュノーケル・スキンダイビングと体験ダイビング（浅場）|2026.11.16.01.jpg
+2026-11-13|ノコギリダイ、カクレクマノミ、アカククリ、キンメモドキ、ウミガメ|ISG_W||{AQ}|{aq('穏やかな体験ダイビング')}|体験ダイビング（浅場）|2026.11.13.04.jpg
+2026-11-02|ヤシャハゼ、ヒレナガネジリンボウ、ハダカハオコゼ、ウミガメ、ハナゴンベ、デバスズメダイ|ISG_W||{AQ}|{aq('穏やかな海とポカポカ陽気')}|カメ4匹。ハナゴンベは少し深場|2026.11.02.02.jpg
+2026-11-01|マンタ|ISG_W|manta|{AQ}|{aq('束の間の休息')}|メスのマンタ3枚|2026.11.01.03.jpg
+2026-11-01|ハナゴンベ、ハダカハオコゼ|ISG_W|osaki|{AQ}|{aq('束の間の休息')}|大崎方面。ハナゴンベは若魚|2026.11.01.03.jpg
+2026-10-31|ナカモトイロワケハゼ、ヤマブキハゼ、オドリハゼ、イチモンジコバンハゼ|ISG_W||{AQ}|{aq('ハゼリクエストで')}|イチモンジコバンハゼの幼魚は浅いところ|2026.10.31.01.jpg
+2026-10-30|アケボノハゼ、バラクーダ、ウミガメ|ISG_W||{AQ}|{aq('とってもお得な1ダイブ')}|アケボノハゼは深場。バラクーダの群れは浅場で|2026.10.30.03.jpg
+2026-10-29|ヒレナガネジリンボウ、ヤシャハゼ、ハマクマノミ|ISG_W||{AQ}|{aq('秋晴れの中のダイビング')}|大崎・名蔵湾方面。ハマクマノミは赤ちゃん|2026.10.29.03.jpg
+2026-10-18|ミヤコキンセンスズメダイ、ウミウシカクレエビ、ニセアカホシカクレエビ、カサイダルマハゼ|ISG_W|yonehara|{AQ}|{aq('最終日もにぎやかに♪')}|米原|2026.10.18.03.jpg
+2026-10-17|ウミガメ、ハナゴンベ|ISG_W||{AQ}|{aq('亀、カメ、かめ')}|カメ5匹以上|2026.10.17.03.jpg
+2026-10-16|スミレナガハナダイ、イソマグロ|ISG_W|yarabuzaki|{AQ}|{aq('予想外の幸運')}|屋良部崎|2026.10.16.04.jpg
+2026-10-16|マンタ|ISG_W|kabira|{AQ}|{aq('予想外の幸運')}|川平。マンタポイントではない地形ポイントで求愛中のマンタ|2026.10.16.04.jpg
+2026-10-15|スミレナガハナダイ、マダラトビエイ、イソマグロ、デバスズメダイ|ISG_W||{AQ}|{aq('イソマグロ狙って')}|マダラトビエイは水深40mほど。デバスズメダイは浅場|2026.10.15.03.jpg
+2026-10-14|アカククリ、ハダカハオコゼ、ツバメウオ、ウミガメ|ISG_W|osaki|{AQ}|{aq('カメを追うツバメウオ達')}|大崎方面|2026.10.14.04.jpg
+2026-10-13|マンタ、ホソカマス|ISG_W|manta|{AQ}|{aq('マンタに恋い焦がれて')}|マンタのオスとメス|2026.10.13.03.jpg
+2026-10-12|マンタ|ISG_W|kabira|{AQ}|{aq('ゲストさんに相乗り')}|川平。メス2枚|2026.10.12.03.jpg
+2026-10-11|オドリハゼ、リングアイジョーフィッシュ|ISG_W||{AQ}|{aq('久々に川平に帰ってきたぁ')}|崎枝から出航し大崎・名蔵湾方面|2026.10.11.04.jpg
+2026-10-11|マンタ|ISG_W|manta|{AQ}|{aq('久々に川平に帰ってきたぁ')}|メス3枚|2026.10.11.04.jpg
+2026-10-10|アカククリ、ツバメウオ、デバスズメダイ、アナジャコの仲間|ISG_W||{AQ}|{aq('記念ダイブ-7')}|大崎・名蔵湾方面。デバスズメダイの子供は浅場|2026.10.10.01.jpg
+2026-10-09|ウミガメ、アカエソ、ニセアカホシカクレエビ、ネオンテンジクダイ、デバスズメダイ|ISG_W|osaki|{AQ}|{aq('涼しげな天候に')}|大崎方面|2026.10.09.04.jpg
+2026-10-05|アカククリ、ノコギリダイ、カクレクマノミ|ISG_W||{AQ}|{aq('家族で仲良くダイビング')}|崎枝から出航|2026.10.05.05.jpg
+2026-10-04|マンタ|ISG_W||{AQ}|{aq('ゆったりマンタ鑑賞-2')}|川平・崎枝|2026.10.04.02.jpg
+2026-10-04|カノコイセエビ|ISG_W||{AQ}|{aq('ゆったりマンタ鑑賞-2')}|地形ポイント|2026.10.04.02.jpg
+2026-10-02|テンジクダイの仲間、ヨスジフエダイ、アカヒメジ、ウミガメ、マンタ|ISG_W|kabira|{AQ}|{aq('気持ち良いダイビング日和')}|川平から出航|2026.10.02.03.jpg
+2026-09-27|アカククリ、ツバメウオ、キンメモドキ、デバスズメダイ、ノコギリダイ|ISG_W||{AQ}|{aq('浅場でのんびりと')}|崎枝から出航（大崎方面）|2026.09.27.05.jpg
+2026-09-23|ネムリブカ、ハマクマノミ|ISG_W|yonehara|{AQ}|{aq('パパと一緒に')}|米原のシュノーケル。干潮近くでハマクマノミも近くに|2026.09.23.02.jpg
+2026-09-22|ヒメアイゴ、スマ、テングハギ|ISG_W||{AQ}|{aq('のどかな海とちょっとハードな海')}|大崎・名蔵湾方面|2026.09.22.03.jpg
+2026-09-22|マンタ|ISG_W|manta|{AQ}|{aq('のどかな海とちょっとハードな海')}|6枚|2026.09.22.03.jpg
+2026-09-21|ウミガメ|ISG_W||{AQ}|{aq('カメさんとの戯れ')}|体験ダイビングも|2026.09.21.02.jpg
+2026-09-20|ヒレナガネジリンボウ、コトブキテッポウエビ、アカメハゼ、ハナゴンベ、ウミガメ|ISG_W||{AQ}|{aq('ハゼとエビの共生')}||2026.09.20.05.jpg
+2026-09-19|ヒレナガネジリンボウ、ヤシャハゼ、アカククリ、コブシメ|ISG_W||{AQ}|{aq('久々にセットで出会えた')}|コブシメは成長途中|2026.09.19.03.jpg
+2026-09-14|ヒメアイゴ、ハマクマノミ|ISG_W||{AQ}|{aq('捕食シーンの生態観察')}|ハマクマノミは幼魚|2026.09.14.05.jpg
+2026-09-13|ヒレナガネジリンボウ、ハナヒゲウツボ、ハダカハオコゼ、ウミガメ|ISG_W|osaki|{AQ}|{aq('秋晴れの一日')}|大崎エリア。ハナヒゲウツボは幼魚、ハダカハオコゼは白い個体|2026.09.13.04.jpg
+2026-09-12|ウミガメ、ホンソメワケベラ|ISG_W|osaki|{AQ}|{aq('ホンソメワケベらのお掃除')}|大崎|2026.09.12.04.jpg
+2026-09-12|ツバメウオ、アナジャコの仲間|ISG_W|nagurabay|{AQ}|{aq('ホンソメワケベらのお掃除')}|湾内|2026.09.12.04.jpg
+2026-09-06|ヒメアイゴ、ヒレナガハギ、ネオンテンジクダイ|ISG_W|nagurabay|{AQ}|{aq('最終日も満喫-4')}|名蔵湾内のサンゴが増えてきたポイント。ヒレナガハギは幼魚|2026.09.06.02.jpg
+2026-09-05|ツバメウオ、デバスズメダイ、クロオビアトヒキテンジクダイ、ネオンテンジクダイ、イトヒキテンジクダイ|ISG_W|nagurabay|{AQ}|{aq('名蔵湾内でお楽しみ')}|名蔵湾内|2026.09.05.04.jpg
+2026-08-31|ヤマブキハゼ、オキナワベニハゼ、カサイダルマハゼ|ISG_W||{AQ}|{aq('ハゼ探し')}||2026.08.31.03.jpg
+2026-08-30|カツオ|ISG_W|kabira|{AQ}|{aq('お祝いの日')}|川平の海。キビナゴを追う群れ|2026.08.30.02.jpg
+2026-08-28|ハナゴンベ、ハナゴイ、ゴシキエビ、シロオビハゼ|ISG_W|kabira|{AQ}|{aq('ハナゴンベ')}|川平の海|2026.08.28.02.jpg
+2026-08-27|ユメウメイロ、スカシテンジクダイ、カスミアジ|ISG_W|yonehara|{AQ}|{aq('ゲストさんの予定通り！？（笑）')}|米原。カスミアジが小魚を狙う|2026.08.27.05.jpg
+2026-08-10|ウミガメ|ISG_W||{AQ}|{aq('台風明けて')}|荒川エリア|2026.08.10.04.jpg
+2026-08-10|キンメモドキ|ISG_W|yonehara|{AQ}|{aq('台風明けて')}|米原エリア|2026.08.10.04.jpg
+2026-08-10|カノコイセエビ|ISG_W|yoshihara|{AQ}|{aq('台風明けて')}|吉原の地形ポイント|2026.08.10.04.jpg
+2026-07-29|アカシマシラヒゲエビ、アナジャコの仲間|ISG_W|kabira|{AQ}|{aq('穏やか～な海-2')}|川平の海。その後は浅場で|2026.07.29.02.jpg
+2026-07-28|ダンスゴビーシュリンプ、オドリハゼ、ハナゴンベ、ハナゴイ|ISG_W||{AQ}|{aq('マンタも夏休み！？')}|地形ポイントなど|2026.07.28.03.jpg
+2026-07-27|ウミガメ、カクレクマノミ|ISG_W|yonehara|{AQ}|{aq('賑やかな海')}|アオウミガメ。シュノーケルも|2026.07.27.06.jpg
+2026-07-18|アカシマシラヒゲエビ、スザクサラサエビ、テングカワハギ|ISG_W||{AQ}|{aq('好みの合うお二人')}|川平の海。テングカワハギは幼魚|2026.07.18.03.jpg
+2026-07-17|ウミガメ、イシガキカエルウオ、クロイトハゼ、エソの仲間|ISG_W|kabira|{AQ}|{aq('自然界の営み')}|川平の海。カエルウオがカメの甲羅の藻を食べる|esokuroitohaze.jpg
+|マンタ|ISG_W|manta|{MD}|{MDU}|川平石崎マンタスクランブル（根の上7〜13m）・マンタシティ。9〜10月は繁殖シーズン|
+|ミナミハタンポ、アカマツカサ、カノコイセエビ|ISG_W|yoshihara|{MD}|{MDU}|吉原アーチ（シードー）の洞窟|
+|ウミガメ、メガネモチノウオ|ISG_W|yoshihara|{MD}|{MDU}|山原（やんばれ）。水深約5mの浅いリーフと砂地|
+|デバスズメダイ、アカネハナゴイ、スミレナガハナダイ|ISG_W|yonehara|{MD}|{MDU}|米原Wリーフ（フカピー）|
+|アカネハナゴイ、キンギョハナダイ|ISG_W|yonehara|{MD}|{MDU}|樹下美人（リーフ上8m）|
+|カエルアンコウ、ハダカハオコゼ、モンツキカエルウオ、ハナヒゲウツボ|ISG_W|yonehara|{MD}|{MDU}|米原キャンプ場前（米原ビーチ前）の白砂に点在する根|
+|チョウチョウウオ、ロクセンスズメダイ、スカシテンジクダイ、キンメモドキ|ISG_W||{MD}|{MDU}|荒川ロックレイク（白砂の根）|
+|スカシテンジクダイ、ウスモモテンジクダイ、タカサゴ、カスミアジ、カツオ|ISG_W||{MD}|{MDU}|荒川Wアーチ|
+|スカシテンジクダイ、キンメモドキ、ケラマハナダイ、ヨスジフエダイ、アカシマシラヒゲエビ、アザハタ|ISG_W||{MD}|{MDU}|シュリンプガーデン（川平エリア、水深22mの根）|
+|カスミチョウチョウウオ、ウミガメ、マダラトビエイ|ISG_W|sukuji|{MD}|{MDU}|底地アウト（外洋のドロップオフ）|
+|タカサゴ、スミレナガハナダイ、メガネモチノウオ、カクレクマノミ|ISG_W|sukuji|{MD}|{MDU}|底地グルクンの根|
+|マンタ、イソマグロ、トンガリサカタザメ、ウミガメ|KOH|yonara|{MD}|{MDU}|ヨナラ水道（クリーニングステーションは26m前後）|
+|マンタ|PNR||{MD}|{MDU}|パナリビッグコーナー（根の上5mほど）|
+|キンギョハナダイ、スカシテンジクダイ|PNR||{MD}|{MDU}|パナリ竜宮の根（最大10m）|
+|スカシテンジクダイ、ハナヒゲウツボ|KUR||{MD}|{MDU}|黒島テラピー（最大8mほどの白砂）|
+|キンメモドキ、スカシテンジクダイ|KUR||{MD}|{MDU}|黒島キンメの根|
+|カスミチョウチョウウオ、タカサゴ、イソマグロ、ツムブリ、ハナゴンベ、ネムリブカ|KUR||{MD}|{MDU}|黒島V字ポイント・仲本ケーブ|
+|イソマグロ、バラクーダ、ツムブリ、ロウニンアジ、マンタ、ハンマーヘッドシャーク|ISG||{MD}|{MDU}|トカキンの根（石西礁湖の外洋側。位置の記載なし）|
+|ヨスジフエダイ、デバスズメダイ、アオバスズメダイ、スカシテンジクダイ、ハナヒゲウツボ|TAK||{MD}|{MDU}|竹富島南 ビタローの根|
+|デバスズメダイ、スカシテンジクダイ、ヨスジフエダイ、ヤシャハゼ、ヒレナガネジリンボウ、ギンガハゼ、チンアナゴ|TAK||{MD}|{MDU}|竹富島南 ミドルブック（じゃがいもの根）|
+|タテジマキンチャクダイ、ヤシャハゼ、ギンガハゼ、ヒレナガネジリンボウ|TAK||{MD}|{MDU}|竹富島南 リトルクリーチャーズホーム（幼魚が多い）|
+|デバスズメダイ、スカシテンジクダイ|TAK||{MD}|{MDU}|ミルキーウェイ（白砂）|
+|スカシテンジクダイ、ヨスジフエダイ、アカククリ|TAK||{MD}|{MDU}|竹富島ジャガリコの根（竹富島の北、浅い）|
+|チンアナゴ、カエルアンコウモドキ、フリソデエビ、マダラトビエイ、マンタ、テングカワハギ|KOH||{MD}|{MDU}|三つ石（嘉弥真島へ向かう途中）|
+|ネムリブカ、アカマツカサ、コブシメ|ISG_C||{MD}|{MDU}|午の方石（水深7〜8mのリーフ。冬〜春はコブシメの産卵）|
+|バラクーダ、マダラトビエイ、ネムリブカ|ISG_E||{MD}|{MDU}|宮良アウトリーフ（港から東へ5分の外洋）|
+|クマノミ、カクレクマノミ、ハマクマノミ|ISG_W|sakieda|{MD}|{MDU}|崎枝迷路。浅瀬のサンゴでクマノミ5種すべて|
+|グルクマ、マンタ|ISG_W|ogamizaki|{MD}|{MDU}|御神崎コーラルウェーブ|
+|ウミガメ|ISG_W|ogamizaki|{MD}|{MDU}|御神崎タートルキス（水深8m前後の棚にアオウミガメ）|
+|カスミチョウチョウウオ、アカネハナゴイ、キンギョハナダイ、マダラトビエイ|ISG_W|ogamizaki|{MD}|{MDU}|御神崎カスミの根|
+|バラクーダ、イソマグロ|ISG_W|yarabuzaki|{MD}|{MDU}|屋良部崎コーナー|
+|ハナゴイ、キンギョハナダイ、コブシメ、ナカモトイロワケハゼ、ハマクマノミ|ISG_W|osaki|{MD}|{MDU}|大崎ハナゴイリーフ（5mからのスロープ。コブシメの産卵は冬〜春）|
+|スカシテンジクダイ、キンメモドキ、ハナミノカサゴ、ヒレナガネジリンボウ、ニチリンダテハゼ、チンアナゴ、タカサゴ|ISG_W|osaki|{MD}|{MDU}|大崎ミノカサゴ宮殿|
+|ネオンテンジクダイ|ISG_W|nagurabay|{MD}|{MDU}|マッシュII（名蔵湾、浅瀬のサンゴ）|
+|ハマクマノミ、コブシメ|ISG_W|nagurabay|{MD}|{MDU}|ハーガッター（干潮でサンゴが水面に出る浅瀬。冬はコブシメの産卵）|
+|アカククリ、チンアナゴ、ヤシャハゼ|ISG_W|nagurabay|{MD}|{MDU}|アカククリパラダイス（名蔵湾の西側）|
+|モエギハゼ|ISG_W|nagurabay|{MD}|{MDU}|モエギ牧場（モエギハゼは30m以深）|
+|ハマクマノミ|ISG_W|nagurabay|{MD}|{MDU}|シコロの根（コモンシコロサンゴの大群落）|
+|ニシキテグリ、モンハナシャコ、コブシメ、アカククリ、ハナヒゲウツボ、キンメモドキ|ISG_N|itona|{MD}|{MDU}|伊土名水路|
+|バラクーダ、ギンガメアジ、ロウニンアジ、イソマグロ、カスミチョウチョウウオ|ISG_N|ibaruma|{MD}|{MDU}|伊原間沖の根（11〜5月はイソマグロ）|
+|スカシテンジクダイ、キンメモドキ、ユカタハタ、ミナミホタテウミヘビ|ISG_N||{MD}|{MDU}|ビッグマウンテン（北部）|
+|キンギョハナダイ、アカネハナゴイ、スミレナガハナダイ、メガネモチノウオ、イソマグロ|ISG_N|ibaruma|{MD}|{MDU}|ハナダイの根（伊原間湾の北のリーフ）|
+|チョウチョウウオ|ISG_N|hirano|{MD}|{MDU}|平野インリーフ（島最北端のリーフ、最大13m）|
+|カスミチョウチョウウオ、イソマグロ|ISG_N|hirakubozaki|{MD}|{MDU}|平久保灯台下|
+|イソマグロ、ロウニンアジ|ISG_E||{MD}|{MDU}|安良口（島の東側）|
+"""
+SHALLOW_SIGHT = ("シュノーケル","浅","干潮","リーフ上","最大8m","最大10m","5m","7〜8m","8m前後","最大13m")
+
+SHALLOW_WORDS = ("サーフ","浅","シャロー","干潟","河口","リーフ","砂浜","ビーチ","フラット","立ち込み","汽水","マングローブ")
+
+def build():
+    recs = []
+    seen_url = set()
+    for i, line in enumerate(l for l in RECORDS.strip().splitlines() if l.strip()):
+        p = line.split("|")
+        assert len(p) == 8, line
+        d, sp, sz, area, spot, src, url, note = [x.strip() for x in p]
+        assert area in AREAS, line
+        assert (not spot) or spot in SPOTS, line
+        if spot: assert SPOTS[spot][4] == area, line
+        r = {"id": i + 1, "date": d, "species": sp, "size": sz, "area": area,
+             "spot": spot or None, "source": src, "url": url, "note": note}
+        ex = EXTRA.get(url, {})
+        r["key"] = hashlib.sha1(f"{url}|{d}|{sp}|{sz}".encode()).hexdigest()[:10]
+        r["photo"] = ex.get("photo"); r["bg"] = ex.get("bg")
+        r["shallow"] = bool(ex.get("shallow") or any(w in note for w in SHALLOW_WORDS))
+        r["basis"] = ex.get("basis") or ("店の検量記録の「漁場」欄" if src == SH else ("投稿文・記事本文" if spot else None))
+        r["kind"] = "catch"
+        recs.append(r)
+    for line in (l for l in SIGHTINGS.strip().splitlines() if l.strip()):
+        p = line.split("|")
+        assert len(p) == 8, line
+        d, sps, area, spot, src, url, note, img = [x.strip() for x in p]
+        assert area in AREAS, line
+        assert (not spot) or spot in SPOTS, line
+        if spot: assert SPOTS[spot][4] == area, line
+        for sp in [x.strip() for x in sps.split("、") if x.strip()]:
+            r = {"id": len(recs) + 1, "date": d, "species": sp, "size": "", "area": area,
+                 "spot": spot or None, "source": src, "url": url, "note": note, "kind": "sighting"}
+            r["key"] = hashlib.sha1(f"S|{url}|{d}|{sp}|{note}".encode()).hexdigest()[:10]
+            r["photo"] = (AQIMG + img) if img else None
+            r["bg"] = None
+            r["shallow"] = any(w in note for w in SHALLOW_SIGHT)
+            r["basis"] = ("ダイビングポイント名（ボートで潜る場所なので位置はだいたい）" if spot else None)
+            recs.append(r)
+    keys = [r["key"] for r in recs]
+    assert len(keys) == len(set(keys)), "duplicate key"
+    out = {
+        "updated": "2026-11-29",
+        "areas": {k: {"name": v[0], "lat": v[1], "lng": v[2], "radius_km": v[3], "group": v[4]} for k, v in AREAS.items()},
+        "spots": {k: {"name": v[0], "lat": v[1], "lng": v[2], "precision": v[3], "area": v[4]} for k, v in SPOTS.items()},
+        "records": recs,
+    }
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "catches.json"), "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=1)
+    # the depth-map app (repository root) reads a compact copy
+    app = os.path.join(here, "..", "data", "fish.json")
+    if os.path.isdir(os.path.dirname(app)):
+        with open(app, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+    print(len(recs), "records", sum(r["kind"]=="sighting" for r in recs), "sightings")
+
+if __name__ == "__main__":
+    build()

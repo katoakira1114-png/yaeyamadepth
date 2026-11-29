@@ -1,0 +1,40 @@
+# 魚マップの情報を毎週集める（月曜 4:13 日本時間）。集めた候補は fishmap-inbox ブランチに置き、
+# 5時台の Claude の更新作業が中身を確かめて data/fish.json に加える。
+name: fishmap-harvest
+on:
+  schedule:
+    - cron: '13 19 * * 0'
+  workflow_dispatch:
+  push:
+    branches: ['claude/fishmap-**']
+    paths: ['fishmap-src/harvest.py', 'fishmap-src/sources.json', '.github/workflows/fishmap-harvest.yml']
+permissions:
+  contents: write
+jobs:
+  harvest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get previous inbox
+        run: |
+          if git ls-remote --exit-code origin fishmap-inbox >/dev/null; then
+            git fetch --depth 1 origin fishmap-inbox
+            git --work-tree=/tmp/inbox-prev checkout FETCH_HEAD -- . 2>/dev/null || (mkdir -p /tmp/inbox-prev && git archive FETCH_HEAD | tar -x -C /tmp/inbox-prev)
+            mkdir -p fishmap-src/inbox && cp -r /tmp/inbox-prev/inbox/. fishmap-src/inbox/ 2>/dev/null || true
+          fi
+      - name: Harvest
+        run: python3 fishmap-src/harvest.py --days 14
+      - name: Save inbox to the fishmap-inbox branch
+        if: github.event_name != 'push'
+        run: |
+          mkdir -p /tmp/out/inbox && cp -r fishmap-src/inbox/. /tmp/out/inbox/
+          cd /tmp/out
+          git init -q -b fishmap-inbox
+          git config user.name 'fishmap-harvest'; git config user.email 'actions@users.noreply.github.com'
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code origin fishmap-inbox >/dev/null; then git fetch -q --depth 1 origin fishmap-inbox && git reset -q --soft FETCH_HEAD; fi
+          printf '魚マップの収集結果（自動）。harvest.py が毎週書き込み、Claude の更新作業が読む。\n' > README.md
+          git add -A
+          git commit -q -m "harvest $(date -u +%F)" || exit 0
+          git push -q origin HEAD:fishmap-inbox
