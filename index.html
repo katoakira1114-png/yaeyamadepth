@@ -73,6 +73,17 @@ select.fld{padding:8px}
 label.sw{display:flex;gap:8px;align-items:center;margin:8px 0;font-size:14px}
 progress{width:100%;height:10px;accent-color:#5aa0ff}
 #dlmsg{font-size:13px;color:var(--mute)}
+.frow{display:flex;width:100%;justify-content:space-between;gap:8px;text-align:left;border-radius:0;border-width:0 0 1px;background:transparent;padding:9px 2px}
+.frow small,.fchip small,.fc small{color:var(--mute)}
+.frow.on{background:rgba(90,160,255,.18)}
+.fchips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 10px}
+.fchip{padding:4px 9px;font-size:13px;border-radius:8px}
+.fc{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0;font-size:13.5px}
+.fc1{display:flex;gap:6px;align-items:baseline}.fc1 .fd{margin-left:auto;white-space:nowrap}
+.fb{display:inline-block;font-size:11px;border-radius:4px;padding:0 6px;margin-right:4px}
+.fb-c{background:#ff9d2e;color:#2a1500}.fb-s{background:#9b7bff;color:#fff}.fb-sh{background:#3bb6a8;color:#022}
+.fsz{font-variant-numeric:tabular-nums}.fn{margin-top:3px;color:#dfe7fb}.fbg{color:var(--mute)}
+.fl{margin-top:4px;display:flex;gap:12px;flex-wrap:wrap}.fl a{color:#8cc4ff}
 </style>
 </head>
 <body>
@@ -94,6 +105,7 @@ progress{width:100%;height:10px;accent-color:#5aa0ff}
   <button class="round" id="b3d" title="立体表示" aria-label="立体表示"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></button>
   <button class="round" id="bBot" title="海底の色" aria-label="海底の色"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15c3-3 5 3 9 0s6 3 9 0"/><path d="M5 9l2-3 2 3M13 8l2-4 2 4"/></svg></button>
   <button class="round" id="bLand" title="川・池・道路" aria-label="川・池・道路"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4c4 2 2 6 6 8s2 6 6 8"/><path d="M14 4l6 0M4 20l0-6"/></svg></button>
+  <button class="round" id="bFish" title="魚マップ" aria-label="魚マップ"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12c3-5 9-6 13-2l5-3v10l-5-3c-4 4-10 3-13-2z"/><circle cx="8" cy="11" r=".8" fill="currentColor"/></svg></button>
   <button class="round" id="bTrk" title="航跡と写真" aria-label="航跡と写真"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19c3 0 3-6 7-6s3 4 6 4 3-6 3-6"/><circle cx="4" cy="19" r="1.5"/></svg></button>
   <button class="round" id="bWp" title="地点" aria-label="地点"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.5-6-11a6 6 0 0112 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/></svg></button>
   <button class="round" id="bCam" title="写真を撮る" aria-label="写真を撮る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
@@ -181,6 +193,17 @@ progress{width:100%;height:10px;accent-color:#5aa0ff}
   </div>
 </div>
 
+<div class="sheet" id="fish" hidden>
+  <div class="card">
+    <h2>魚マップ（釣果・目撃）</h2>
+    <div class="row" style="margin:0 0 8px"><input id="fishq" class="fld" style="flex:1;min-width:0" placeholder="魚の名前で探す（方言名でも可）" autocomplete="off">
+      <select id="fishkind" class="fld" style="width:auto"><option value="">釣果と目撃</option><option value="catch">釣果だけ</option><option value="sighting">目撃だけ</option></select></div>
+    <div id="fishbody"></div>
+    <div id="fishlist"></div>
+    <div class="row"><button id="fishback" hidden>一覧に戻る</button><button id="fishoff">地図から消す</button><button class="pri" id="fishclose">閉じる</button></div>
+  </div>
+</div>
+
 <div class="sheet" id="info" hidden>
   <div class="card">
     <h2>注意と出典</h2>
@@ -224,6 +247,7 @@ progress{width:100%;height:10px;accent-color:#5aa0ff}
 <script src="native.js"></script>
 <script src="app.js"></script>
 <script src="extras.js"></script>
+<script src="fishmap.js"></script>
 <script src="capture.js"></script>
 <script src="walk3d.js"></script>
 </body>

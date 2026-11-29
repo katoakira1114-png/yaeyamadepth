@@ -1,0 +1,367 @@
+<title>八重山魚マップ</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/*__LEAFLET_CSS__*/
+/* Layout: 海図のような地図を左に大きく、右（スマホでは下）にエリア一覧と釣果カード */
+:root{
+  --sea:#d9e7ea; --sea-deep:#c3d8dd; --land:#efe8d8; --land-edge:#b9ab8c;
+  --bg:#f6f7f4; --panel:#ffffff; --fg:#1d2a2e; --muted:#5d6e72; --line:#dbe2e2;
+  --accent:#0d6f78; --accent-soft:#d5ecee; --high:#e08a12; --mid:#0d6f78; --fix:#2f8f3a; --area:#0d6f78; --dive:#6a4fc0; --dive-soft:#ebe5fa;
+  --chip:#eef3f2;
+  --f-body:"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",system-ui,sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --sea:#0f2228; --sea-deep:#0b1b20; --land:#2b2a24; --land-edge:#575142;
+  --bg:#11181a; --panel:#172124; --fg:#e4ecec; --muted:#9aaeb1; --line:#2a383b;
+  --accent:#4fc1c9; --accent-soft:#183a3e; --high:#f2a43a; --mid:#4fc1c9; --fix:#6fcf78; --area:#4fc1c9; --dive:#b29cf2; --dive-soft:#2c2545; --chip:#1f2c2f; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --sea:#0f2228; --sea-deep:#0b1b20; --land:#2b2a24; --land-edge:#575142;
+  --bg:#11181a; --panel:#172124; --fg:#e4ecec; --muted:#9aaeb1; --line:#2a383b;
+  --accent:#4fc1c9; --accent-soft:#183a3e; --high:#f2a43a; --mid:#4fc1c9; --fix:#6fcf78; --area:#4fc1c9; --dive:#b29cf2; --dive-soft:#2c2545; --chip:#1f2c2f; color-scheme:dark}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:14px;line-height:1.55}
+.app{display:flex;height:100%;min-height:0}
+#map{flex:1;min-width:0;background:var(--sea)}
+.leaflet-container{background:var(--sea);font-family:var(--f-body)}
+.panel{width:400px;flex:none;min-width:0;display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);min-height:0}
+.ph{padding:14px max(16px,env(safe-area-inset-right,0px)) 10px 16px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
+h1{font-size:19px;margin:0;letter-spacing:.02em;text-wrap:balance}
+.sub{color:var(--muted);font-size:12px;margin:0}
+.filters{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.filters label{min-width:0;display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--muted);letter-spacing:.04em}
+select,input[type=text],textarea{width:100%;box-sizing:border-box;font:inherit;font-size:13px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;min-width:0}
+.toggle{min-width:0;flex-direction:row!important;align-items:center;gap:6px!important;font-size:13px!important;color:var(--fg)!important;grid-column:1/-1}
+.jump{display:flex;flex-wrap:wrap;gap:6px}
+button{font:inherit;font-size:12px;cursor:pointer;border:1px solid var(--line);background:var(--chip);color:var(--fg);border-radius:999px;padding:4px 10px}
+button:hover{border-color:var(--accent)}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--accent);color:var(--panel);border-color:var(--accent)}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:11px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:4px}
+.dot{width:11px;height:11px;border-radius:50%;display:inline-block}
+.d-high{background:var(--high);border:2px solid var(--fg)}
+.d-mid{background:transparent;border:2.5px solid var(--mid)}
+.d-fix{background:var(--fix);border:2px solid var(--panel);box-shadow:0 0 0 1px var(--fix)}
+.d-dive{background:var(--dive);border:2px solid var(--panel);box-shadow:0 0 0 1px var(--dive)}
+.b-dive{background:var(--dive-soft);color:var(--dive)}
+.b-catch{background:var(--chip);color:var(--fg)}
+.tabs{display:flex;gap:6px}
+.tabs button[aria-pressed="true"]{background:var(--accent);color:var(--panel);border-color:var(--accent)}
+.splist{display:flex;flex-direction:column;gap:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.sprow{display:grid;grid-template-columns:1fr auto;gap:2px 10px;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:var(--panel);padding:8px 11px;font-size:13px}
+.sprow:last-child{border-bottom:0}
+.sprow:hover{background:var(--chip)}
+.sprow .nm{font-weight:700;min-width:0;overflow-wrap:anywhere}
+.sprow .meta{grid-column:1/-1;font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
+.kc{font-family:var(--f-mono);font-size:11.5px;white-space:nowrap;color:var(--muted)}
+.kc i{font-style:normal;color:var(--dive)}
+button.chip{border-radius:4px;padding:1px 6px;font-size:12px;border:1px solid transparent}
+button.chip:hover{border-color:var(--accent)}
+.d-area{border:1.5px dashed var(--area);background:var(--accent-soft)}
+.pb{overflow:auto;flex:1;min-height:0;padding:12px max(16px,env(safe-area-inset-right,0px)) 24px 16px;display:flex;flex-direction:column;gap:14px}
+.sec-h{font-size:11px;letter-spacing:.08em;color:var(--muted);margin:0;display:flex;justify-content:space-between;align-items:baseline}
+.areas{display:flex;flex-direction:column;gap:8px}
+.area{border:1px solid var(--line);border-radius:8px;padding:9px 11px;cursor:pointer;background:var(--panel);text-align:left;display:flex;flex-direction:column;gap:6px;border-radius:8px;font-size:13px}
+.area.on{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
+.area-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.area-name{font-weight:700}
+.n{font-family:var(--f-mono);font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.chip{background:var(--chip);border-radius:4px;padding:1px 6px;font-size:12px}
+.chip b{font-family:var(--f-mono);font-weight:500;color:var(--muted);margin-left:3px;font-size:11px}
+.sel-h{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.sel-h h2{font-size:15px;margin:0;min-width:0}
+.sel-h button{white-space:nowrap;flex:none}
+.cards{display:flex;flex-direction:column;gap:8px}
+.card{border:1px solid var(--line);border-radius:8px;padding:10px 11px;display:flex;flex-direction:column;gap:5px;min-width:0}
+.card.hl{border-color:var(--high)}
+.c1{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.sp{font-weight:700;font-size:15px}
+.std{color:var(--muted);font-size:12px;font-weight:400;margin-left:4px}
+.date{font-family:var(--f-mono);font-size:12px;color:var(--muted);white-space:nowrap}
+.size{font-family:var(--f-mono);font-size:12px}
+.place{font-size:12.5px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.badge{font-size:10.5px;border-radius:3px;padding:0 5px;letter-spacing:.03em;white-space:nowrap}
+.b-high{background:var(--high);color:#1d1406}
+.b-mid{border:1px solid var(--mid);color:var(--mid)}
+.b-area{border:1px dashed var(--muted);color:var(--muted)}
+.b-fix{background:var(--fix);color:var(--panel)}
+.b-sh{background:var(--accent-soft);color:var(--accent)}
+.note{font-size:12.5px;margin:0;overflow-wrap:anywhere}
+.bg{font-size:12px;color:var(--muted);margin:0;overflow-wrap:anywhere}
+.bg::before{content:"写真の背景：";color:var(--fg)}
+.basis{font-size:11px;color:var(--muted);margin:0}
+.links{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;align-items:center}
+.links a{color:var(--accent)}
+.fixbox{display:flex;flex-direction:column;gap:6px;border-top:1px dashed var(--line);padding-top:6px}
+.fixbox textarea{min-height:44px;resize:vertical}
+.fixrow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.hint{font-size:12px;color:var(--muted)}
+.banner{position:absolute;z-index:1000;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top,0px));background:var(--fix);color:var(--panel);padding:6px 12px;border-radius:999px;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.mapwrap{position:relative;flex:1;min-width:0;display:flex}
+.empty{color:var(--muted);font-size:13px}
+.leaflet-tooltip.alabel{background:transparent;border:0;box-shadow:none;color:var(--accent);font-weight:700;font-size:12px;text-shadow:0 0 3px var(--sea),0 0 3px var(--sea)}
+.leaflet-tooltip.alabel::before{display:none}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel);color:var(--fg)}
+.leaflet-bar a{background:var(--panel);color:var(--fg);border-color:var(--line)}
+.leaflet-control-attribution{background:var(--panel)!important;color:var(--muted)!important;font-size:10px}
+@media (max-width:820px){
+  .app{flex-direction:column;height:auto}
+  .toggle input{flex:none}
+  .mapwrap{height:56vh;flex:none}
+  .panel{width:auto;border-left:0;border-top:1px solid var(--line)}
+  .ph,.pb{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+  .pb{overflow:visible}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+
+<div class="app">
+  <div class="mapwrap"><div id="map" aria-label="魚の記録の地図"></div><div class="banner" id="banner" hidden>地図をクリックして、この釣果の場所を指定</div></div>
+  <aside class="panel">
+    <div class="ph">
+      <div>
+        <h1>八重山魚マップ</h1>
+        <p class="sub" id="sub">読み込み中…</p>
+      </div>
+      <div class="filters">
+        <label for="fSpecies">魚の名前<select id="fSpecies"><option value="">すべて</option></select></label>
+        <label for="fPeriod">期間<select id="fPeriod">
+          <option value="all">すべて</option><option value="90">直近3か月</option><option value="365" selected>直近1年</option><option value="season">毎年この時期（前後1か月）</option></select></label>
+        <label for="fKind" style="grid-column:1/-1">記録の種類<select id="fKind"><option value="">釣果と目撃の両方</option><option value="catch">釣果だけ（釣り）</option><option value="sighting">目撃だけ（ダイビング・シュノーケル）</option></select></label>
+        <label class="toggle" for="fShallow"><input type="checkbox" id="fShallow"> シャロー（浅場・サーフ・河口・干潟）の記録だけ</label>
+        <label class="toggle" for="fPhoto"><input type="checkbox" id="fPhoto"> 写真リンクがある記録だけ</label>
+      </div>
+      <div class="jump" id="jump"></div>
+      <div class="legend">
+        <span><i class="dot d-high"></i>場所がほぼ確定</span>
+        <span><i class="dot d-dive"></i>目撃だけの場所（ダイビングポイントなど）</span>
+        <span><i class="dot d-mid"></i>地名レベル（±1km目安）</span>
+        <span><i class="dot d-fix"></i>あなたが指定した場所</span>
+        <span><i class="dot d-area"></i>エリアのみ</span>
+      </div>
+    </div>
+    <div class="pb">
+      <section id="selSec" hidden>
+        <div class="sel-h"><h2 id="selTitle"></h2><button id="selClear" type="button">一覧に戻る</button></div>
+        <div class="chips" id="selChips" style="margin-top:8px"></div>
+        <div class="cards" id="cards" style="margin-top:10px"></div>
+      </section>
+      <div class="tabs" id="tabs" role="group" aria-label="一覧の切り替え"><button type="button" data-tab="area" aria-pressed="true">エリアから探す</button><button type="button" data-tab="species" aria-pressed="false">魚種から探す</button></div>
+      <section id="spSec" hidden>
+        <p class="sec-h"><span>魚種一覧（数字は 釣果 / <span style="color:var(--dive)">目撃</span>）</span><span id="spCount"></span></p>
+        <label for="spQ" class="hint" style="display:block;margin:8px 0 4px">名前で絞り込む（方言名でも可）</label>
+        <input type="text" id="spQ" placeholder="例：タマン、マンタ、ハゼ" autocomplete="off">
+        <div class="splist" id="splist" style="margin-top:8px"></div>
+      </section>
+      <section id="areaSec">
+        <p class="sec-h"><span>エリアごとの魚（釣果・目撃）</span><span id="areaCount"></span></p>
+        <div class="areas" id="areas" style="margin-top:8px"></div>
+      </section>
+      <p class="hint">出典：アングラーズ、魚速（SNS・ブログの集約）、島つりぐの検量記録、琉球新報の釣り情報、各ブログ・SNS。ダイビングの目撃は、あくあの時間（石垣島のダイビングショップ）のログと、マリンダイビングの石垣島スポットガイド（日付なし＝そのポイントの定番）から。釣った人・ゲストの名前は載せていません。ピンの座標は地名からの目安で、正確な釣り座ではありません。ダイビングポイントはボートで潜る場所なので、だいたいの位置です。</p>
+    </div>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(async function(){
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl=u=>(typeof u==="string"&&u.startsWith("https://"))?u:null;
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// 方言名・別名をまとめるための対応（確実なものだけ）
+const ALIAS={"タマン":"ハマフエフキ","ハマフエフキダイ":"ハマフエフキ","ガーラ":"ロウニンアジ類","GT":"ロウニンアジ","アカジン":"スジアラ","クルバニーアカジン":"コクハンアラ","アーラミーバイ":"ヤイトハタ","ムネアカ":"ムネアカクチビ","マクブ":"シロクラベラ","クブシミ":"コブシメ","カーエー":"ゴマアイゴ","グルクン":"タカサゴ","アカナー":"バラフエダイ","オーマチ":"アオチビキ","ミミジャー":"ヒメフエダイ","イナクー":"ナミフエダイ","マングローブジャック":"ゴマフエダイ","カメ":"ウミガメ","アオウミガメ":"ウミガメ","ホワイトチップシャーク":"ネムリブカ","トカキン":"イソマグロ","ナポレオンフィッシュ":"メガネモチノウオ","ナポレオン":"メガネモチノウオ","ビタロー":"ヨスジフエダイ","ガーデンイール":"チンアナゴ"};
+const groupOf=sp=>ALIAS[sp]||sp;
+const label=sp=>ALIAS[sp]?`${sp}（${ALIAS[sp]}）`:sp;
+
+const [data,land]=await Promise.all([fetch("catches.json").then(r=>r.json()),fetch("okinawa_land.json").then(r=>r.json())]);
+const {areas,spots,records}=data;
+const today=new Date(data.updated+"T00:00:00");
+
+// 地図（外部タイルは使わず、海岸線データだけで描く）
+const map=L.map("map",{zoomControl:true,attributionControl:true,preferCanvas:false}).setView([24.40,124.17],11);
+map.attributionControl.setPrefix(false).addAttribution("海岸線: 国土数値情報（行政区域）を加工");
+const landLayer=L.geoJSON({type:"Feature",geometry:land},{style:()=>({color:css("--land-edge"),weight:1,fillColor:css("--land"),fillOpacity:1}),interactive:false}).addTo(map);
+const areaLayer=L.layerGroup().addTo(map), spotLayer=L.layerGroup().addTo(map), fixLayer=L.layerGroup().addTo(map);
+
+// 共有メモ（あなたが指定した細かい場所）
+let fixes={}, db=null, fixingKey=null;
+function setStatus(){}
+(async()=>{try{db=await claude.use("db");}catch(e){db=null}
+  if(!db) return;
+  const t=setTimeout(()=>{},10000);
+  db.collection("fixes").onSnapshot(s=>{clearTimeout(t);fixes={};s.docs.forEach(d=>{fixes[d.id]=d.data()});render();},()=>{clearTimeout(t)});
+})();
+
+// フィルター
+const fS=$("#fSpecies"),fP=$("#fPeriod"),fSh=$("#fShallow"),fPh=$("#fPhoto"),fK=$("#fKind");
+let tab="area";
+const counts={};records.forEach(r=>{const g=groupOf(r.species);counts[g]=(counts[g]||0)+1});
+Object.entries(counts).sort((a,b)=>b[1]-a[1]).forEach(([g,n])=>{const o=document.createElement("option");o.value=g;o.textContent=`${g}（${n}）`;fS.appendChild(o)});
+const JUMPS=[["石垣島",[24.40,124.17],11],["石垣 市街・港",[24.338,124.155],14],["西表・小浜・竹富",[24.33,123.90],11],["八重山全体",[24.30,123.70],9],["宮古",[24.78,125.28],11],["沖縄本島",[26.45,127.85],9]];
+JUMPS.forEach(([n,c,z])=>{const b=document.createElement("button");b.type="button";b.textContent=n;b.onclick=()=>map.setView(c,z);$("#jump").appendChild(b)});
+
+function passes(r,ignoreSpecies){
+  if(!ignoreSpecies&&fS.value&&groupOf(r.species)!==fS.value) return false;
+  if(fK.value&&r.kind!==fK.value) return false;
+  if(fSh.checked&&!r.shallow) return false;
+  if(fPh.checked&&!r.photo) return false;
+  if(!r.date) return true; // 日付なし（スポットガイドの定番）はどの期間でも出す
+  const d=new Date(r.date+"T00:00:00");
+  if(fP.value==="season"){const doy=x=>(x-new Date(x.getFullYear(),0,1))/864e5;let diff=Math.abs(doy(d)-doy(today));diff=Math.min(diff,365-diff);if(diff>31) return false}
+  else if(fP.value!=="all"&&(today-d)/864e5>Number(fP.value)) return false;
+  return true;
+}
+let sel=null; // {type:'area'|'spot', key}
+function placeOf(r){
+  const f=fixes[r.key]; if(f) return {lat:f.lat,lng:f.lng,prec:"fix"};
+  if(r.spot){const s=spots[r.spot];return {lat:s.lat,lng:s.lng,prec:s.precision}}
+  return null;
+}
+function topSpecies(list,n){const c={};list.forEach(r=>{const g=groupOf(r.species);c[g]=(c[g]||0)+1});return Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,n)}
+
+function render(){
+  const rs=records.filter(r=>passes(r));
+  const nc=rs.filter(r=>r.kind==="catch").length;
+  $("#sub").textContent=`${rs.length}件（釣果${nc}・目撃${rs.length-nc}）／全${records.length}件・データ更新 ${data.updated}`;
+  // エリアの円
+  areaLayer.clearLayers();spotLayer.clearLayers();fixLayer.clearLayers();
+  const byArea={};rs.forEach(r=>(byArea[r.area]=byArea[r.area]||[]).push(r));
+  Object.entries(areas).forEach(([k,a])=>{
+    const list=byArea[k]||[]; if(!list.length) return;
+    const c=L.circle([a.lat,a.lng],{radius:a.radius_km*1000,color:css("--area"),weight:sel&&sel.key===k?2.5:1.2,dashArray:"5 5",fillColor:css("--area"),fillOpacity:sel&&sel.key===k?.14:.05}).addTo(areaLayer);
+    c.bindTooltip(`${list.length}`,{permanent:true,direction:"center",className:"alabel"});
+    c.on("click",()=>select({type:"area",key:k}));
+  });
+  // スポットのピン（同じ場所はまとめる）
+  const bySpot={};rs.forEach(r=>{if(fixes[r.key]) return; if(r.spot)(bySpot[r.spot]=bySpot[r.spot]||[]).push(r)});
+  Object.entries(bySpot).forEach(([k,list])=>{
+    const s=spots[k];const hi=s.precision==="high";const dv=list.every(r=>r.kind==="sighting");
+    const m=L.circleMarker([s.lat,s.lng],{radius:Math.min(6+Math.sqrt(list.length)*2.4,18),color:dv?css("--panel"):hi?css("--fg"):css("--mid"),weight:dv?2:hi?2:3,fillColor:dv?css("--dive"):hi?css("--high"):css("--panel"),fillOpacity:dv?.9:hi?.95:.6}).addTo(spotLayer);
+    {const c=list.filter(r=>r.kind==="catch").length;m.bindTooltip(`${s.name}：釣果${c}・目撃${list.length-c}`);}
+    m.on("click",e=>{L.DomEvent.stopPropagation(e);select({type:"spot",key:k})});
+  });
+  rs.forEach(r=>{const f=fixes[r.key];if(!f)return;
+    const m=L.circleMarker([f.lat,f.lng],{radius:8,color:css("--panel"),weight:2,fillColor:css("--fix"),fillOpacity:1}).addTo(fixLayer);
+    m.bindTooltip(`${label(r.species)} ${r.date}${f.memo?"："+f.memo:""}`);
+    m.on("click",e=>{L.DomEvent.stopPropagation(e);select({type:"rec",key:r.key})});
+  });
+  // エリア一覧
+  const box=$("#areas");box.innerHTML="";
+  const order=Object.keys(areas).filter(k=>byArea[k]);
+  $("#areaCount").textContent=`${order.length}エリア`;
+  let lastGroup=null;
+  order.forEach(k=>{const a=areas[k],list=byArea[k];
+    if(a.group!==lastGroup){lastGroup=a.group;const h=document.createElement("p");h.className="sec-h";h.textContent=a.group;h.style.marginTop="4px";box.appendChild(h)}
+    const b=document.createElement("button");b.type="button";b.className="area"+(sel&&sel.key===k?" on":"");
+    const sh=list.filter(r=>r.shallow).length;
+    b.innerHTML=`<div class="area-top"><span class="area-name">${esc(a.name)}</span><span class="n">${list.length}件（目撃${list.filter(r=>r.kind==="sighting").length}）${sh?` ・シャロー${sh}`:""}</span></div><div class="chips">${topSpecies(list,8).map(([g,n])=>`<span class="chip">${esc(g)}<b>${n}</b></span>`).join("")}</div>`;
+    b.onclick=()=>select({type:"area",key:k});box.appendChild(b)});
+  renderSpecies();
+  if(!order.length) box.innerHTML='<p class="empty">この条件の釣果はありません。期間を「すべて」にするか、条件を外してください。</p>';
+  renderSel(rs);
+  $("#tabs").hidden=!!sel&&(sel.type==="area"||sel.type==="species");
+}
+function select(s){sel=s;
+  if(s.type==="area"){const a=areas[s.key];map.flyTo([a.lat,a.lng],Math.max(map.getZoom(),a.radius_km>10?10:12),{duration:.5})}
+  if(s.type==="spot"){const p=spots[s.key];map.flyTo([p.lat,p.lng],Math.max(map.getZoom(),14),{duration:.5})}
+  if(s.type==="species"){fS.value=s.key;const pts=[];records.filter(r=>passes(r)).forEach(r=>{const p=placeOf(r);if(p)pts.push([p.lat,p.lng]);else{const a=areas[r.area];pts.push([a.lat,a.lng])}});
+    if(pts.length===1)map.flyTo(pts[0],12,{duration:.5});else if(pts.length)map.flyToBounds(L.latLngBounds(pts).pad(.25),{duration:.5,maxZoom:13});}
+  render(); $("#selSec").scrollIntoView({block:"nearest"});
+}
+$("#selClear").onclick=()=>{if(sel&&sel.type==="species")fS.value="";sel=null;render()};
+function renderSel(rs){
+  const sec=$("#selSec");
+  if(!sel){sec.hidden=true;showTab();return}
+  let list,title;
+  if(sel.type==="area"){list=rs.filter(r=>r.area===sel.key);title=areas[sel.key].name}
+  else if(sel.type==="spot"){list=rs.filter(r=>r.spot===sel.key&&!fixes[r.key]);title=spots[sel.key].name}
+  else if(sel.type==="species"){list=rs.filter(r=>groupOf(r.species)===sel.key);title=label(sel.key)}
+  else {list=rs.filter(r=>r.key===sel.key);title="指定した場所の記録"}
+  sec.hidden=false;
+  if(sel.type==="area"||sel.type==="species"){$("#areaSec").hidden=true;$("#spSec").hidden=true}else showTab();
+  $("#selTitle").textContent=`${title}（${list.length}件）`;
+  if(sel.type==="species"){
+    // 見られた場所の一覧（押すとその場所へ）
+    const pl={};list.forEach(r=>{const k=r.spot&&!fixes[r.key]?"s:"+r.spot:"a:"+r.area;(pl[k]=pl[k]||[]).push(r)});
+    $("#selChips").innerHTML='<span class="hint" style="width:100%">見られた・釣れた場所：</span>'+Object.entries(pl).sort((a,b)=>b[1].length-a[1].length).map(([k,l])=>{const nm=k[0]==="s"?spots[k.slice(2)].name:areas[k.slice(2)].name;const c=l.filter(r=>r.kind==="catch").length;return `<button type="button" class="chip" data-go="${esc(k)}">${esc(nm)}<b>${c?`釣${c}`:""}${c&&l.length-c?"・":""}${l.length-c?`目${l.length-c}`:""}</b></button>`}).join("");
+    $("#selChips").querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>{const k=b.dataset.go;const sp=fS.value;sel=null;fS.value=sp;select({type:k[0]==="s"?"spot":"area",key:k.slice(2)})});
+  } else {
+    $("#selChips").innerHTML=topSpecies(list,20).map(([g,n])=>`<button type="button" class="chip" data-sp="${esc(g)}">${esc(g)}<b>${n}</b></button>`).join("");
+    $("#selChips").querySelectorAll("[data-sp]").forEach(b=>b.onclick=()=>select({type:"species",key:b.dataset.sp}));
+  }
+  list.sort((a,b)=>(b.date||"0").localeCompare(a.date||"0"));
+  $("#cards").innerHTML=list.map(cardHtml).join("")||'<p class="empty">この条件の釣果はありません。</p>';
+  $("#cards").querySelectorAll("[data-fix]").forEach(b=>b.onclick=()=>startFix(b.dataset.fix));
+  $("#cards").querySelectorAll("[data-unfix]").forEach(b=>b.onclick=()=>unfix(b.dataset.unfix));
+}
+function cardHtml(r){
+  const p=placeOf(r);const f=fixes[r.key];
+  const s=r.spot?spots[r.spot]:null;
+  const badge=f?'<span class="badge b-fix">あなたが指定</span>':(s?(s.precision==="high"?'<span class="badge b-high">場所ほぼ確定</span>':'<span class="badge b-mid">地名レベル</span>'):'<span class="badge b-area">エリアのみ</span>');
+  const place=s?s.name:areas[r.area].name;
+  const kb=r.kind==="sighting"?`<span class="badge b-dive">${r.date?"目撃":"定番（ガイド）"}</span>`:'<span class="badge b-catch">釣果</span>';
+  const ph=safeUrl(r.photo),u=safeUrl(r.url);
+  return `<article class="card${s&&s.precision==="high"?" hl":""}">
+   <div class="c1"><span class="sp">${esc(r.species)}${ALIAS[r.species]?`<span class="std">${esc(ALIAS[r.species])}</span>`:""}</span><span class="date">${r.date?esc(r.date):"日付なし"}</span></div>
+   ${r.size?`<div class="size">${esc(r.size)}</div>`:""}
+   <div class="place">${kb}${badge}${r.shallow?'<span class="badge b-sh">シャロー</span>':""}<span>${esc(place)}</span></div>
+   ${r.note?`<p class="note">${esc(r.note)}</p>`:""}
+   ${r.bg?`<p class="bg">${esc(r.bg)}</p>`:""}
+   ${r.basis?`<p class="basis">場所の根拠：${esc(r.basis)}</p>`:""}
+   ${f&&f.memo?`<p class="note">あなたのメモ：${esc(f.memo)}</p>`:""}
+   <div class="links">${ph?`<a href="${esc(ph)}" target="_blank" rel="noopener">写真を開く</a>`:""}${u?`<a href="${esc(u)}" target="_blank" rel="noopener">出典：${esc(r.source)}</a>`:esc(r.source)}</div>
+   ${db?`<div class="fixrow">${f?`<button type="button" data-fix="${esc(r.key)}">場所を指定し直す</button><button type="button" data-unfix="${esc(r.key)}">指定を消す</button>`:`<button type="button" data-fix="${esc(r.key)}">細かい場所を指定する</button>`}</div>`:""}
+   <div class="fixbox" id="fx-${esc(r.key)}" hidden></div>
+  </article>`;
+}
+// 場所の指定：ボタン → 地図をクリック → メモを書いて保存
+let pending=null;
+function startFix(key){fixingKey=key;$("#banner").hidden=false;map.getContainer().style.cursor="crosshair";
+  if(window.matchMedia("(max-width:820px)").matches) $(".mapwrap").scrollIntoView({behavior:"smooth"});}
+map.on("click",e=>{if(!fixingKey) return;pending={lat:+e.latlng.lat.toFixed(5),lng:+e.latlng.lng.toFixed(5)};
+  $("#banner").hidden=true;map.getContainer().style.cursor="";
+  const key=fixingKey;fixingKey=null;
+  const tmp=L.circleMarker([pending.lat,pending.lng],{radius:8,color:css("--panel"),weight:2,fillColor:css("--fix"),fillOpacity:.7}).addTo(fixLayer);
+  const fb=document.getElementById("fx-"+key); if(!fb){tmp.remove();return}
+  fb.hidden=false;
+  fb.innerHTML=`<span class="hint">指定した位置：${pending.lat}, ${pending.lng}</span><textarea id="memo-${esc(key)}" placeholder="メモ（例：〇〇の堤防の先端、写真の橋の角度から）">${esc(fixes[key]?.memo||"")}</textarea><div class="fixrow"><button type="button" class="primary" id="save-${esc(key)}">保存</button><button type="button" id="cancel-${esc(key)}">やめる</button><span class="hint" id="msg-${esc(key)}"></span></div>`;
+  fb.scrollIntoView({block:"nearest"});
+  document.getElementById("cancel-"+key).onclick=()=>{tmp.remove();fb.hidden=true};
+  document.getElementById("save-"+key).onclick=async()=>{
+    const msg=document.getElementById("msg-"+key);msg.textContent="保存中…";
+    try{await db.collection("fixes").doc(key).set({lat:pending.lat,lng:pending.lng,memo:document.getElementById("memo-"+key).value.slice(0,500),at:new Date().toISOString()});msg.textContent="保存しました"}
+    catch(err){msg.textContent="保存できませんでした。編集できる権限があるか確認してください。"}
+  };
+});
+async function unfix(key){try{await db.collection("fixes").doc(key).delete()}catch(e){}}
+
+function showTab(){$("#areaSec").hidden=tab!=="area";$("#spSec").hidden=tab!=="species"}
+$("#tabs").querySelectorAll("button").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;$("#tabs").querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));showTab();try{localStorage.setItem("fishmap.tab",tab)}catch(e){}});
+try{const t=localStorage.getItem("fishmap.tab");if(t==="species"||t==="area"){tab=t;$("#tabs").querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x.dataset.tab===t)))}}catch(e){}
+// 魚種一覧：魚の名前を押すと、その魚がいた場所だけを地図に出す
+function renderSpecies(){
+  const rs=records.filter(r=>passes(r,true));
+  const by={};rs.forEach(r=>{const g=groupOf(r.species);const o=by[g]=by[g]||{c:0,s:0,areas:new Set(),last:"",names:new Set()};
+    r.kind==="catch"?o.c++:o.s++;o.areas.add(r.spot?spots[r.spot].name.replace(/（.*$/,""):areas[r.area].name.replace(/（.*$/,""));if(r.date>o.last)o.last=r.date;o.names.add(r.species)});
+  const q=$("#spQ").value.trim();
+  let rows=Object.entries(by);
+  if(q) rows=rows.filter(([g,o])=>g.includes(q)||[...o.names].some(n=>n.includes(q)));
+  rows.sort((a,b)=>(b[1].c+b[1].s)-(a[1].c+a[1].s)||a[0].localeCompare(b[0],"ja"));
+  $("#spCount").textContent=`${rows.length}種`;
+  $("#splist").innerHTML=rows.map(([g,o])=>{const al=[...o.names].filter(n=>n!==g);const ar=[...o.areas];
+    return `<button type="button" class="sprow" data-sp="${esc(g)}"><span class="nm">${esc(g)}${al.length?`<span class="std">${esc(al.join("・"))}</span>`:""}</span><span class="kc">${o.c}/<i>${o.s}</i></span><span class="meta">${esc(ar.slice(0,4).join("、"))}${ar.length>4?` ほか${ar.length-4}か所`:""}${o.last?` ・最新 ${esc(o.last)}`:""}</span></button>`}).join("")||'<p class="empty" style="padding:10px">該当する魚がありません。</p>';
+  $("#splist").querySelectorAll("[data-sp]").forEach(b=>b.onclick=()=>select({type:"species",key:b.dataset.sp}));
+}
+$("#spQ").addEventListener("input",renderSpecies);
+fS.addEventListener("change",()=>{if(fS.value){sel={type:"species",key:fS.value};select(sel)}else{if(sel&&sel.type==="species")sel=null;render()}});
+[fP,fSh,fPh,fK].forEach(el=>el.addEventListener("change",render));
+render();
+try{matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{landLayer.setStyle({color:css("--land-edge"),fillColor:css("--land")});render()})}catch(e){}
+})();
+</script>
