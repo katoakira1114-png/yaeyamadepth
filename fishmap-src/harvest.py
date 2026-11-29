@@ -121,6 +121,18 @@ def html_links(page, base, pat):
     return out
 
 
+def norm(u):
+    return urllib.parse.unquote(u or "").split("#")[0].rstrip("/")
+
+
+def page_text(url):
+    """Body text and date of one article page (for list-page sources that give only titles)."""
+    pg = get(url)
+    m = re.search(r'(?:article:published_time|datePublished)["\']?\s*(?:content=|:)\s*["\']([^"\']+)', pg)
+    body = re.search(r"<article.*?</article>", pg, flags=re.S | re.I)
+    return strip(body.group(0) if body else pg)[:6000], parse_date(m.group(1)) if m else parse_date(strip(pg)[:3000])
+
+
 def main():
     days = 14
     if "--days" in sys.argv:
@@ -128,11 +140,13 @@ def main():
     cfg = json.load(open(os.path.join(HERE, "sources.json"), encoding="utf-8"))
     state_p = os.path.join(HERE, "inbox", "seen.json")
     os.makedirs(os.path.dirname(state_p), exist_ok=True)
-    seen = set(json.load(open(state_p))) if os.path.exists(state_p) else set()
+    seen = set(map(norm, json.load(open(state_p)))) if os.path.exists(state_p) else set()
     known = set()
     for p in (os.path.join(HERE, "build_data.py"),):
         if os.path.exists(p):
-            known |= set(re.findall(r"https?://[^\s|'\"]+", open(p, encoding="utf-8").read()))
+            src = open(p, encoding="utf-8").read()
+            known |= {norm(u) for u in re.findall(r"https?://[^\s|'\"]+", src)}
+            known |= {norm("https://aqua-diving.com/" + a + "/") for a in re.findall(r"aq\('([^']+)'\)", src)}
     names = fish_names()
     since = (dt.date.today() - dt.timedelta(days=days)).isoformat()
     found, report = [], []
@@ -146,10 +160,18 @@ def main():
             elif s["type"] == "rss":
                 items = feed_items(get(s["url"]))
             else:
-                items = html_links(get(s["url"]), s["url"], s.get("match", "."))
+                items = html_links(get(s["url"]), s["url"], s.get("match", "."))[:20]
+                for it in items:
+                    if norm(it["url"]) in seen or norm(it["url"]) in known:
+                        continue
+                    try:
+                        it["text"], it["date"] = page_text(it["url"])
+                    except Exception:
+                        pass
+                    time.sleep(1)
             n_ok = 0
             for it in items:
-                if not it["url"] or it["url"] in seen or it["url"] in known:
+                if not it["url"] or norm(it["url"]) in seen or norm(it["url"]) in known:
                     continue
                 if it["date"] and it["date"] < since:
                     continue
@@ -161,7 +183,7 @@ def main():
                 places = [p for p in PLACES if p in body]
                 if not fish or not (places or s.get("yaeyama")):
                     continue
-                seen.add(it["url"])
+                seen.add(norm(it["url"]))
                 n_ok += 1
                 found.append({"source": s["name"], "kind": s.get("kind", "catch"), "url": it["url"], "date": it["date"],
                               "title": NAME_RE.sub("〇〇", it["title"])[:120], "fish": fish[:15], "places": places[:8]})
