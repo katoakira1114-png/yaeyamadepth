@@ -3,6 +3,9 @@
 import * as THREE from './lib/three.module.min.js';
 
 const GX0 = 67340, GY0 = 5940, TW = 2048, TH = 2197, ST = 20;        // texture origin in grid metres, 20 m per pixel
+// north strip (data/v3/n/, 2026-11-29): the same 2048 px wide frame continued 197 rows north (gy 2000..5940) so Hirakubo-zaki and the islet off it are covered
+const GY0N = 2000, THN = 197;
+let DY0 = GY0, DH = TH;   // drape frame actually loaded (grows north when the strip is there)
 const PORT = {gx: 76405.97, gy: 33019.82, w: 4126.2, h: 3619.5};     // harbour photo (GSI) extent in grid metres
 let land = null, ben = null, benV = null;
 let phIdx = null, wetI = null, furn = null, est = null, brg = null, strc = null, treeImg = null, A = null, drape = null, tex = null, bot = null, sat = null, bld = null, portImg = null, ready = null;
@@ -21,8 +24,10 @@ export function init(api) {
     sat = st.value || null;
     try { const b = await createImageBitmap(await A.getData('data/v3/drape.webp'), {premultiplyAlpha: 'none'}); const c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); drape = c; } catch (e) { drape = null; }
     tex = t.value || null; bot = b.value || null; bld = j.value || null;
+    try { const [tn, dn] = await Promise.all([img('n/tex.jpg'), img('n/drape.webp')]); if (tex) tex = stackNorth(tn, tex); if (drape) { const c = document.createElement('canvas'); c.width = TW; c.height = THN + drape.height; const g = c.getContext('2d'); g.drawImage(dn.bmp, 0, 0); g.drawImage(drape, 0, THN); drape = c; DY0 = GY0N; DH = THN + TH; } } catch (e) { /* no north strip: keep the old frame */ }
     try { ben = await img('benthic.webp'); } catch (e) { ben = null; }
     try { phIdx = JSON.parse(await (await A.getData('data/v3/photo/idx.json')).text()); } catch (e) { phIdx = null; }
+    if (phIdx) try { const n = JSON.parse(await (await A.getData('data/v3/n/photo_idx.json')).text()); phIdx.lo = [...phIdx.lo, ...n.lo]; } catch (e) { /* no north photos */ }
     try { wetI = await img('wetland.webp'); } catch (e) { wetI = null; }
     try { furn = JSON.parse(await (await A.getData('data/v3/furn.json')).text()); } catch (e) { furn = null; }
     try { est = JSON.parse(await (await A.getData('data/v3/estuary.json')).text()); } catch (e) { est = null; }
@@ -37,8 +42,14 @@ export function init(api) {
 }
 export const has = () => ({land: !!tex, bottom: !!bot, bld: !!bld, port: !!portImg, rivers: !!land, trees: !!treeImg});
 
+// land texture with the north strip on top: one image whose frame starts at GY0N
+function stackNorth(n, I) {
+  const w = I.w, h = n.h + I.h, d = new Uint8ClampedArray(w * h * 4);
+  d.set(n.d.subarray(0, w * n.h * 4), 0); d.set(I.d, w * n.h * 4);
+  return {w, h, d, bmp: I.bmp, gy0: GY0N};
+}
 function bil(I, gx, gy, out) {
-  const full = I.w === BEN.w, fx = (gx - (full ? 0 : GX0)) / ST - 0.5, fy = (gy - (full ? 0 : GY0)) / ST - 0.5; // seabed colours cover the whole grid, the land texture only the Ishigaki crop
+  const full = I.w === BEN.w, fx = (gx - (full ? 0 : GX0)) / ST - 0.5, fy = (gy - (full ? 0 : I.gy0 ?? GY0)) / ST - 0.5; // seabed colours cover the whole grid, the land texture only the Ishigaki crop (+ north strip)
   if (fx < 0 || fy < 0 || fx >= I.w - 1 || fy >= I.h - 1) return false;
   const i = fx | 0, j = fy | 0, ax = fx - i, ay = fy - j, d = I.d, p = (j * I.w + i) * 4, q = p + I.w * 4;
   for (let k = 0; k < 4; k++) out[k] = (d[p + k] * (1 - ax) + d[p + 4 + k] * ax) * (1 - ay) + (d[q + k] * (1 - ax) + d[q + 4 + k] * ax) * ay;
@@ -145,7 +156,7 @@ export function portPatch(cx, cy, R, ve, height) {
 export const hasDrape = () => !!drape;
 export function drapeUV(geo, cx, cy) {
   const p = geo.attributes.position, uv = new Float32Array(p.count * 2);
-  for (let k = 0; k < p.count; k++) { uv[k * 2] = (cx + p.getX(k) - GX0) / (TW * ST); uv[k * 2 + 1] = 1 - (cy + p.getZ(k) - GY0) / (TH * ST); }
+  for (let k = 0; k < p.count; k++) { uv[k * 2] = (cx + p.getX(k) - GX0) / (TW * ST); uv[k * 2 + 1] = 1 - (cy + p.getZ(k) - DY0) / (DH * ST); }
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
 let drapeTex = null;
@@ -413,7 +424,7 @@ const PH = {lo: {res: 2.5, n: 1024, E: 3840, N: 3072, z: 1.1, off: -2.5}, hi: {r
 const phBmp = new Map(), phTex = {};
 async function phTile(kind, i, j) {
   const k = kind + '_' + i + '_' + j;
-  if (!phBmp.has(k)) phBmp.set(k, A.getData('data/v3/photo/' + k + '.webp').then(b => createImageBitmap(b, {premultiplyAlpha: 'none'})).catch(() => null));
+  if (!phBmp.has(k)) phBmp.set(k, A.getData('data/v3/' + (j < 0 ? 'n/' : '') + 'photo/' + k + '.webp').then(b => createImageBitmap(b, {premultiplyAlpha: 'none'})).catch(() => null));
   return phBmp.get(k);
 }
 function phCanvas(kind, cx, cy) {
