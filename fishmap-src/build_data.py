@@ -64,6 +64,7 @@ SPOTS = {
  "itona":      ("伊土名沖（伊土名ドーム・伊土名水路）", 24.4900, 124.2250, "mid", "ISG_N"),
  "hirakubozaki": ("平久保崎 灯台下（ダイビングポイント）", 24.6110, 124.3200, "mid", "ISG_N"),
  "yonara":     ("ヨナラ水道（小浜島と西表島の間）", 24.3400, 123.9300, "mid", "KOH"),
+ "miyarabay":  ("宮良湾（ダイビングポイント）", 24.3420, 124.2150, "mid", "ISG_E"),
  "uehara":     ("西表島 上原港", 24.4180, 123.7975, "high", "IRI"),
  "kohamaport": ("小浜港（スロープ・フェリーターミナル）", 24.3455, 123.9860, "high", "KOH"),
  "hosozaki":   ("小浜島 細崎", 24.3305, 123.9390, "mid", "KOH"),
@@ -479,7 +480,30 @@ MD = "マリンダイビング 石垣島スポットガイド"
 MDU = "https://marinediving.com/area/okinawa/ishigaki/divingspot/"
 def aq(slug): return "https://aqua-diving.com/" + quote(slug) + "/"
 AQIMG = "https://aqua-diving.com/wp-content/uploads/"
+PN = "南ぬ島ダイブサイト ブログ"
+def pn(slug): return "https://www.painushima-divesite.com/blog/" + slug + "/"
+PNIMG = "https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/"
 SIGHTINGS = f"""
+2026-11-29|カクレクマノミ|ISG_E||{PN}|{pn('%e6%9c%ac%e6%97%a5%e3%82%82%e5%8c%97%e9%a2%a8%e5%bc%b7%e3%82%81%e3%81%ae%e7%9f%b3%e5%9e%a3%e5%b3%b6%ef%bd%9e')}|桜口アウトリーフ南（東海岸）|{PNIMG}DJI_20261129085159_0003_D-840x630.jpg
+2026-11-29|グルクン、ホワイトチップシャーク、ウミガメ|ISG_E|miyarabay|{PN}|{pn('%e6%9c%ac%e6%97%a5%e3%82%82%e5%8c%97%e9%a2%a8%e5%bc%b7%e3%82%81%e3%81%ae%e7%9f%b3%e5%9e%a3%e5%b3%b6%ef%bd%9e')}|宮良湾ドロップ|{PNIMG}DJI_20261129085159_0003_D-840x630.jpg
+2026-11-27|ウミガメ、タイマイ、クマササハナムロ|KUR||{PN}|{pn('%e7%9c%9f%e4%b8%8a%e3%82%92%e9%80%9a%e9%81%8e%e3%81%97%e3%81%a6%e3%82%a2%e3%83%a1%e3%82%a4%e3%82%b8%e3%83%b3%e3%82%b0%ef%bd%9e%ef%bc%81')}|黒島カメパラ（アオウミガメ3匹が同じ根に）|{PNIMG}DJI_20261127091548_0002_D-840x630.jpg
+2026-11-27|マダラトビエイ、マンタ|PNR||{PN}|{pn('%e7%9c%9f%e4%b8%8a%e3%82%92%e9%80%9a%e9%81%8e%e3%81%97%e3%81%a6%e3%82%a2%e3%83%a1%e3%82%a4%e3%82%b8%e3%83%b3%e3%82%b0%ef%bd%9e%ef%bc%81')}|パナリビッグコーナー。マンタはシュノーケルでも水面から見えた|{PNIMG}DJI_20261127091548_0002_D-840x630.jpg
+2026-11-24|トガリエビス、イシガキカエルウオ|ISG_E||{PN}|{pn('%e6%b5%9c%e5%b4%8e%e3%81%ae%e5%a5%a5%e3%81%95%e3%82%93%e3%81%93%e3%81%a8')}|釜口アウトリーフ（東海岸）|{PNIMG}DJI_20261124131035_0002_D-840x630.jpg
+2026-11-24|アカヒメジ、アカハチハゼ、アジアコショウダイ、カクレクマノミ、コクテンフグ、ウミガメ|ISG_E||{PN}|{pn('%e6%b5%9c%e5%b4%8e%e3%81%ae%e5%a5%a5%e3%81%95%e3%82%93%e3%81%93%e3%81%a8')}|桜口アウトリーフ南（東海岸）|{PNIMG}DJI_20261124131035_0002_D-840x630.jpg
+2026-11-24|セジロクマノミ、ハマクマノミ|ISG_E||{PN}|{pn('%e6%b5%9c%e5%b4%8e%e3%81%ae%e5%a5%a5%e3%81%95%e3%82%93%e3%81%93%e3%81%a8')}|桜口アウトリーフ（東海岸）|{PNIMG}DJI_20261124131035_0002_D-840x630.jpg
+2026-11-23|アサドスズメダイ、シコクスズメダイ、クマノミ、ウミガメ|ISG_W|osaki|{PN}|{pn('3%e9%80%a3%e4%bc%91%e6%9c%80%e7%b5%82%e6%97%a5%e3%81%af')}|大崎ハナゴイリーフ。クマノミの赤ちゃん13匹|{PNIMG}DJI_20261123090910_0001_D-840x630.jpg
+2026-11-23|マンタ|ISG_W|manta|{PN}|{pn('3%e9%80%a3%e4%bc%91%e6%9c%80%e7%b5%82%e6%97%a5%e3%81%af')}|川平石崎マンタシティ。メインの根に1枚|{PNIMG}DJI_20261123090910_0001_D-840x630.jpg
+2026-11-23|デバスズメダイ、ハナミノカサゴ|TAK||{PN}|{pn('3%e9%80%a3%e4%bc%91%e6%9c%80%e7%b5%82%e6%97%a5%e3%81%af')}|竹富島ジャガリコ（竹富島の北）|{PNIMG}DJI_20261123090910_0001_D-840x630.jpg
+2026-11-22|ウミガメ、モンツキカエルウオ|KUR||{PN}|{pn('%e3%83%91%e3%83%8a%e3%83%aa%e3%83%9e%e3%83%b3%e3%82%bf%e3%82%82%e3%82%b7%e3%83%bc%e3%82%ba%e3%83%b3%e3%82%a4%e3%83%b3%ef%bc%81')}|黒島カメパラ|{PNIMG}DJI_20261122091121_0002_D-840x630.jpg
+2026-11-22|セジロクマノミ、ヒトヅラハリセンボン、マンタ|KUR||{PN}|{pn('%e3%83%91%e3%83%8a%e3%83%aa%e3%83%9e%e3%83%b3%e3%82%bf%e3%82%82%e3%82%b7%e3%83%bc%e3%82%ba%e3%83%b3%e3%82%a4%e3%83%b3%ef%bc%81')}|黒島マンタランチ|{PNIMG}DJI_20261122091121_0002_D-840x630.jpg
+2026-11-22|マンタ|PNR||{PN}|{pn('%e3%83%91%e3%83%8a%e3%83%aa%e3%83%9e%e3%83%b3%e3%82%bf%e3%82%82%e3%82%b7%e3%83%bc%e3%82%ba%e3%83%b3%e3%82%a4%e3%83%b3%ef%bc%81')}|新城島ビッグコーナー。クリーニング中|{PNIMG}DJI_20261122091121_0002_D-840x630.jpg
+2026-11-21|ウミガメ、タイマイ、ナンヨウハギ、ホワイトチップシャーク|KUR||{PN}|{pn('%e6%b0%b4%e9%9d%a2%e4%b8%8b%e3%81%ab%e3%83%89%e8%bf%ab%e5%8a%9b%e3%83%9e%e3%83%b3%e3%82%bf')}|黒島タートルリーフ。ナンヨウハギは幼魚|{PNIMG}PB210107-840x630.jpg
+2026-11-21|モンツキカエルウオ|KUR||{PN}|{pn('%e6%b0%b4%e9%9d%a2%e4%b8%8b%e3%81%ab%e3%83%89%e8%bf%ab%e5%8a%9b%e3%83%9e%e3%83%b3%e3%82%bf')}|黒島V字ドロップ|{PNIMG}PB210107-840x630.jpg
+2026-11-21|ネッタイミノカサゴ|KUR||{PN}|{pn('%e6%b0%b4%e9%9d%a2%e4%b8%8b%e3%81%ab%e3%83%89%e8%bf%ab%e5%8a%9b%e3%83%9e%e3%83%b3%e3%82%bf')}|黒島仲本ケーブ（洞窟）|{PNIMG}PB210107-840x630.jpg
+2026-11-21|マンタ|KUR||{PN}|{pn('%e6%b0%b4%e9%9d%a2%e4%b8%8b%e3%81%ab%e3%83%89%e8%bf%ab%e5%8a%9b%e3%83%9e%e3%83%b3%e3%82%bf')}|黒島。ランチ休憩中に水面でプランクトンを食べていた|{PNIMG}PB210107-840x630.jpg
+2026-11-20|クマノミ、ハマクマノミ|ISG_E||{PN}|{pn('%e6%b0%b4%e6%b8%a9%e3%82%88%e3%82%8a%e6%b0%97%e6%b8%a9%e3%81%ae%e6%96%b9%e3%81%8c%e4%bd%8e%e3%81%84')}|桜口アウトリーフ（東海岸）|{PNIMG}DJI_20261120083458_0001_D-840x630.jpg
+2026-11-20|ハマクマノミ|ISG_E|miyarabay|{PN}|{pn('%e6%b0%b4%e6%b8%a9%e3%82%88%e3%82%8a%e6%b0%97%e6%b8%a9%e3%81%ae%e6%96%b9%e3%81%8c%e4%bd%8e%e3%81%84')}|宮良湾ハマクマノミ城（十数匹）|{PNIMG}DJI_20261120083458_0001_D-840x630.jpg
+2026-11-20|ウミガメ、カスミチョウチョウウオ、グルクン、ハナゴイ、コブシメ|ISG_E|miyarabay|{PN}|{pn('%e6%b0%b4%e6%b8%a9%e3%82%88%e3%82%8a%e6%b0%97%e6%b8%a9%e3%81%ae%e6%96%b9%e3%81%8c%e4%bd%8e%e3%81%84')}|宮良湾トカキンの根|{PNIMG}DJI_20261120083458_0001_D-840x630.jpg
 2026-11-28|アカククリ|ISG_W|osaki|{AQ}|{aq('北風に負けずに楽しんできました')}|大崎方面で魚の群れ|2026.11.28.03.jpg
 2026-11-28|ネムリブカ、デバスズメダイ、アナジャコの仲間|ISG_W|nagurabay|{AQ}|{aq('北風に負けずに楽しんできました')}|名蔵湾へ移動して|2026.11.28.03.jpg
 2026-11-27|イソマグロ、ホワイトチップシャーク、スカシテンジクダイ、ニシキブダイ、シンジュタマガシラ、フタスジタマガシラ|ISG_W||{AQ}|{aq('天気予報がいい方向にハズレてグッドx2')}|ポイント名の記載なし（大物狙いのポイント。ニシキブダイは幼魚）|2026.11.27.02.jpg
@@ -613,7 +637,7 @@ def build():
             r = {"id": len(recs) + 1, "date": d, "species": sp, "size": "", "area": area,
                  "spot": spot or None, "source": src, "url": url, "note": note, "kind": "sighting"}
             r["key"] = hashlib.sha1(f"S|{url}|{d}|{sp}|{note}".encode()).hexdigest()[:10]
-            r["photo"] = (AQIMG + img) if img else None
+            r["photo"] = (img if img.startswith("https://") else AQIMG + img) if img else None
             r["bg"] = None
             r["shallow"] = any(w in note for w in SHALLOW_SIGHT)
             r["basis"] = ("ダイビングポイント名（ボートで潜る場所なので位置はだいたい）" if spot else None)
@@ -621,7 +645,7 @@ def build():
     keys = [r["key"] for r in recs]
     assert len(keys) == len(set(keys)), "duplicate key"
     out = {
-        "updated": "2026-11-29",
+        "updated": "2026-11-30",
         "areas": {k: {"name": v[0], "lat": v[1], "lng": v[2], "radius_km": v[3], "group": v[4]} for k, v in AREAS.items()},
         "spots": {k: {"name": v[0], "lat": v[1], "lng": v[2], "precision": v[3], "area": v[4]} for k, v in SPOTS.items()},
         "records": recs,
