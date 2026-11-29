@@ -1,0 +1,125 @@
+{
+ "run": "2026-11-29",
+ "since": "2026-11-15",
+ "report": [
+  {
+   "source": "あくあの時間 ダイビングログ",
+   "items": 10,
+   "new": 0
+  },
+  {
+   "source": "島つりぐ 検量記録",
+   "items": 20,
+   "new": 1
+  },
+  {
+   "source": "ブンブン釣り日記",
+   "items": 10,
+   "new": 0
+  },
+  {
+   "source": "マリンメイト ブログ",
+   "items": 0,
+   "new": 0
+  },
+  {
+   "source": "パイヌ島ダイブサイト ブログ",
+   "items": 10,
+   "new": 2
+  },
+  {
+   "source": "琉球新報 釣り",
+   "items": 20,
+   "new": 0
+  },
+  {
+   "source": "魚速 石垣島",
+   "items": 3,
+   "new": 1
+  },
+  {
+   "source": "ニュース 石垣島 釣り",
+   "items": 15,
+   "new": 0
+  },
+  {
+   "source": "ニュース 石垣島 釣果",
+   "items": 1,
+   "new": 0
+  },
+  {
+   "source": "ニュース 八重山 釣り",
+   "items": 1,
+   "new": 0
+  },
+  {
+   "source": "ニュース 西表島 魚",
+   "items": 1,
+   "new": 0
+  },
+  {
+   "source": "ニュース 石垣島 ダイビング",
+   "items": 0,
+   "new": 0
+  },
+  {
+   "source": "ニュース 石垣島 珍しい魚",
+   "items": 0,
+   "new": 0
+  }
+ ],
+ "items": [
+  {
+   "source": "島つりぐ 検量記録",
+   "kind": "catch",
+   "url": "https://shimaturigu.ti-da.net/e13185545.html",
+   "date": "2026-11-16",
+   "title": "釣果写真更新(^_-)-☆",
+   "fish": [
+    "クブシミ",
+    "タマン"
+   ],
+   "places": [
+    "サザンゲート",
+    "八島"
+   ]
+  },
+  {
+   "source": "パイヌ島ダイブサイト ブログ",
+   "kind": "sighting",
+   "url": "https://www.painushima-divesite.com/blog/%e3%83%91%e3%83%8a%e3%83%aa%e3%83%9e%e3%83%b3%e3%82%bf%e3%82%82%e3%82%b7%e3%83%bc%e3%82%ba%e3%83%b3%e3%82%a4%e3%83%b3%ef%bc%81/",
+   "date": "2026-11-22",
+   "title": "パナリマンタもシーズンイン！",
+   "fish": [
+    "マンタ"
+   ],
+   "places": [
+    "パナリ"
+   ]
+  },
+  {
+   "source": "パイヌ島ダイブサイト ブログ",
+   "kind": "sighting",
+   "url": "https://www.painushima-divesite.com/blog/%e6%b0%b4%e9%9d%a2%e4%b8%8b%e3%81%ab%e3%83%89%e8%bf%ab%e5%8a%9b%e3%83%9e%e3%83%b3%e3%82%bf/",
+   "date": "2026-11-21",
+   "title": "水面下にド迫力マンタ",
+   "fish": [
+    "マンタ"
+   ],
+   "places": []
+  },
+  {
+   "source": "魚速 石垣島",
+   "kind": "catch",
+   "url": "https://plus.uosoku.com/",
+   "date": "2026-11-29",
+   "title": "魚速釣果検索",
+   "fish": [
+    "キス"
+   ],
+   "places": [
+    "明石"
+   ]
+  }
+ ]
+}
