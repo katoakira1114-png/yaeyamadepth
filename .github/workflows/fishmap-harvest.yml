@@ -5,6 +5,10 @@ on:
   schedule:
     - cron: '13 19 * * 0'
   workflow_dispatch:
+    inputs:
+      backfill:
+        description: '過去ログを何ページさかのぼるか（0 = いつもの週次だけ）'
+        default: '0'
   push:
     branches: ['claude/fishmap-**']
     paths: ['fishmap-src/harvest.py', 'fishmap-src/sources.json', '.github/workflows/fishmap-harvest.yml']
@@ -13,7 +17,7 @@ permissions:
 jobs:
   harvest:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - name: Get previous inbox
@@ -24,7 +28,7 @@ jobs:
             mkdir -p fishmap-src/inbox && cp -r /tmp/inbox-prev/inbox/. fishmap-src/inbox/ 2>/dev/null || true
           fi
       - name: Harvest
-        run: python3 fishmap-src/harvest.py --days 14
+        run: python3 fishmap-src/harvest.py --days 14 --backfill ${{ github.event.inputs.backfill || '0' }}
       - name: Save inbox to the fishmap-inbox branch
         if: github.event_name != 'push'
         run: |

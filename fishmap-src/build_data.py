@@ -3,6 +3,7 @@
 # 1行 = "日付|魚の名前|サイズ|エリアキー|スポットキー(空可)|情報源|URL|メモ"
 # ダイビング・シュノーケルの目撃情報は SIGHTINGS に書く（形式はそちらのコメント参照）
 import json, os, hashlib
+from taxa import CATS, taxa_for
 
 AREAS = {
  # key: (表示名, 中心lat, 中心lng, 円の半径km, グループ)
@@ -504,6 +505,9 @@ SIGHTINGS = f"""
 2026-11-20|クマノミ、ハマクマノミ|ISG_E||{PN}|{pn('%e6%b0%b4%e6%b8%a9%e3%82%88%e3%82%8a%e6%b0%97%e6%b8%a9%e3%81%ae%e6%96%b9%e3%81%8c%e4%bd%8e%e3%81%84')}|桜口アウトリーフ（東海岸）|{PNIMG}DJI_20261120083458_0001_D-840x630.jpg
 2026-11-20|ハマクマノミ|ISG_E|miyarabay|{PN}|{pn('%e6%b0%b4%e6%b8%a9%e3%82%88%e3%82%8a%e6%b0%97%e6%b8%a9%e3%81%ae%e6%96%b9%e3%81%8c%e4%bd%8e%e3%81%84')}|宮良湾ハマクマノミ城（十数匹）|{PNIMG}DJI_20261120083458_0001_D-840x630.jpg
 2026-11-20|ウミガメ、カスミチョウチョウウオ、グルクン、ハナゴイ、コブシメ|ISG_E|miyarabay|{PN}|{pn('%e6%b0%b4%e6%b8%a9%e3%82%88%e3%82%8a%e6%b0%97%e6%b8%a9%e3%81%ae%e6%96%b9%e3%81%8c%e4%bd%8e%e3%81%84')}|宮良湾トカキンの根|{PNIMG}DJI_20261120083458_0001_D-840x630.jpg
+2026-11-23|ユビエダハマサンゴ|ISG_W|osaki|{PN}|{pn('3%e9%80%a3%e4%bc%91%e6%9c%80%e7%b5%82%e6%97%a5%e3%81%af')}|大崎ハナゴイリーフ。アサドスズメダイ・シコクスズメダイが群れるサンゴ|
+2026-11-23|コモンシコロサンゴ|TAK||{PN}|{pn('3%e9%80%a3%e4%bc%91%e6%9c%80%e7%b5%82%e6%97%a5%e3%81%af')}|竹富島ジャガリコ（ジャガイモが集まったような大きな群体）|
+2026-11-20|アオサンゴ|ISG_E|miyarabay|{PN}|{pn('%e6%b0%b4%e6%b8%a9%e3%82%88%e3%82%8a%e6%b0%97%e6%b8%a9%e3%81%ae%e6%96%b9%e3%81%8c%e4%bd%8e%e3%81%84')}|宮良湾ハマクマノミ城（ハマクマノミが十数匹集まるアオサンゴ）|
 2026-11-28|アカククリ|ISG_W|osaki|{AQ}|{aq('北風に負けずに楽しんできました')}|大崎方面で魚の群れ|2026.11.28.03.jpg
 2026-11-28|ネムリブカ、デバスズメダイ、アナジャコの仲間|ISG_W|nagurabay|{AQ}|{aq('北風に負けずに楽しんできました')}|名蔵湾へ移動して|2026.11.28.03.jpg
 2026-11-27|イソマグロ、ホワイトチップシャーク、スカシテンジクダイ、ニシキブダイ、シンジュタマガシラ、フタスジタマガシラ|ISG_W||{AQ}|{aq('天気予報がいい方向にハズレてグッドx2')}|ポイント名の記載なし（大物狙いのポイント。ニシキブダイは幼魚）|2026.11.27.02.jpg
@@ -595,6 +599,7 @@ SIGHTINGS = f"""
 |アカククリ、チンアナゴ、ヤシャハゼ|ISG_W|nagurabay|{MD}|{MDU}|アカククリパラダイス（名蔵湾の西側）|
 |モエギハゼ|ISG_W|nagurabay|{MD}|{MDU}|モエギ牧場（モエギハゼは30m以深）|
 |ハマクマノミ|ISG_W|nagurabay|{MD}|{MDU}|シコロの根（コモンシコロサンゴの大群落）|
+|コモンシコロサンゴ|ISG_W|nagurabay|{MD}|{MDU}|シコロの根（コモンシコロサンゴの大群落）|
 |ニシキテグリ、モンハナシャコ、コブシメ、アカククリ、ハナヒゲウツボ、キンメモドキ|ISG_N|itona|{MD}|{MDU}|伊土名水路|
 |バラクーダ、ギンガメアジ、ロウニンアジ、イソマグロ、カスミチョウチョウウオ|ISG_N|ibaruma|{MD}|{MDU}|伊原間沖の根（11〜5月はイソマグロ）|
 |スカシテンジクダイ、キンメモドキ、ユカタハタ、ミナミホタテウミヘビ|ISG_N||{MD}|{MDU}|ビッグマウンテン（北部）|
@@ -606,6 +611,32 @@ SIGHTINGS = f"""
 SHALLOW_SIGHT = ("シュノーケル","浅","干潮","リーフ上","最大8m","最大10m","5m","7〜8m","8m前後","最大13m")
 
 SHALLOW_WORDS = ("サーフ","浅","シャロー","干潟","河口","リーフ","砂浜","ビーチ","フラット","立ち込み","汽水","マングローブ")
+
+# 来歴: どこから・どう取ってきたか（アプリのカードに出す）
+VIA = {
+    AN: ("釣果投稿サイトの公開投稿", "一次", "ブラウザで一覧と投稿を読んで記録"),
+    SH: ("釣具店ブログの検量記録", "一次", "ブログの RSS とページを読んで記録"),
+    AQ: ("ダイビングショップのログ", "一次", "ブログの記事を読んで記録"),
+    PN: ("ダイビングショップのログ", "一次", "ブログの記事を読んで記録"),
+    MD: ("ダイビング誌のスポットガイド", "二次", "ガイドの記事を読んで記録（日付なしの定番情報）"),
+    RS: ("新聞の釣り情報欄", "二次", "新聞サイトの記事を読んで記録"),
+}
+def provenance(r):
+    src = r["source"]
+    if src in VIA:
+        kind, hand, how = VIA[src]
+    elif src.startswith(("X（", "Instagram", "Facebook")):
+        kind, hand, how = ("SNS の公開投稿", "一次", "ウェブ検索で見つけた公開投稿を読んで記録")
+    elif src.startswith("YouTube"):
+        kind, hand, how = ("YouTube 動画", "一次", "ウェブ検索で見つけた動画の題名・説明から記録")
+    else:
+        kind, hand, how = ("ブログ・店のサイト", "一次", "ウェブ検索で見つけた記事を読んで記録")
+    if r["spot"]:
+        sp = SPOTS[r["spot"]]
+        loc = ("場所ほぼ確定" if sp[3] == "high" else "地名・ポイント名レベル") + "：" + (r["basis"] or "本文の地名から")
+    else:
+        loc = "エリアだけ（本文に細かい場所がない）"
+    return {"src_kind": kind, "hand": hand, "via": how, "loc": loc}
 
 def build():
     recs = []
@@ -642,6 +673,8 @@ def build():
             r["shallow"] = any(w in note for w in SHALLOW_SIGHT)
             r["basis"] = ("ダイビングポイント名（ボートで潜る場所なので位置はだいたい）" if spot else None)
             recs.append(r)
+    for r in recs:
+        r.update(provenance(r))
     keys = [r["key"] for r in recs]
     assert len(keys) == len(set(keys)), "duplicate key"
     out = {
@@ -649,6 +682,8 @@ def build():
         "areas": {k: {"name": v[0], "lat": v[1], "lng": v[2], "radius_km": v[3], "group": v[4]} for k, v in AREAS.items()},
         "spots": {k: {"name": v[0], "lat": v[1], "lng": v[2], "precision": v[3], "area": v[4]} for k, v in SPOTS.items()},
         "records": recs,
+        "cats": CATS,
+        "taxa": taxa_for(sorted({r["species"] for r in recs})),
     }
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "catches.json"), "w", encoding="utf-8") as f:
