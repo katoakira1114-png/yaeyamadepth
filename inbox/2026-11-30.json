@@ -1,0 +1,71 @@
+{
+ "run": "2026-11-30",
+ "since": "2026-11-16",
+ "report": [
+  {
+   "source": "あくあの時間 ダイビングログ",
+   "items": 10,
+   "new": 0
+  },
+  {
+   "source": "島つりぐ 検量記録",
+   "error": "HTTPError: HTTP Error 403: Forbidden"
+  },
+  {
+   "source": "ブンブン釣り日記",
+   "items": 10,
+   "new": 0
+  },
+  {
+   "source": "マリンメイト ブログ",
+   "items": 0,
+   "new": 0
+  },
+  {
+   "source": "南ぬ島ダイブサイト ブログ",
+   "items": 10,
+   "new": 0
+  },
+  {
+   "source": "琉球新報 釣り",
+   "items": 20,
+   "new": 0
+  },
+  {
+   "source": "魚速 石垣島",
+   "items": 1,
+   "new": 0
+  },
+  {
+   "source": "ニュース 石垣島 釣り",
+   "items": 15,
+   "new": 0
+  },
+  {
+   "source": "ニュース 石垣島 釣果",
+   "items": 1,
+   "new": 0
+  },
+  {
+   "source": "ニュース 八重山 釣り",
+   "items": 1,
+   "new": 0
+  },
+  {
+   "source": "ニュース 西表島 魚",
+   "items": 1,
+   "new": 0
+  },
+  {
+   "source": "ニュース 石垣島 ダイビング",
+   "items": 0,
+   "new": 0
+  },
+  {
+   "source": "ニュース 石垣島 珍しい魚",
+   "items": 0,
+   "new": 0
+  }
+ ],
+ "items": []
+}
