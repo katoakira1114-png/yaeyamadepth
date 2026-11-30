@@ -79,6 +79,17 @@ progress{width:100%;height:10px;accent-color:#5aa0ff}
 .fchips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 10px}
 .fchip{padding:4px 9px;font-size:13px;border-radius:8px}
 .fc{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0;font-size:13.5px}
+#fish.half{background:transparent;pointer-events:none}
+#fish.half .card{pointer-events:auto;max-height:50%;box-shadow:0 -4px 18px rgba(0,0,0,.45)}
+#fishhome{position:fixed;right:calc(var(--sr) + 8px);top:calc(var(--st) + 92px);padding:9px 14px;font-size:14px;font-weight:600;border-color:#ffb347;z-index:11}
+.fgrp span{font-weight:600}
+.fcrumb{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:2px 0 4px;font-size:13px}
+.fcrumb i{color:var(--mute);font-style:normal}
+.fcr{padding:4px 9px;font-size:13px;border-radius:8px}
+span.fcr{border:1px solid #5aa0ff;background:rgba(90,160,255,.18)}
+.fsrc{margin-top:5px;font-size:12.5px;color:var(--mute)}
+.fsrc summary{cursor:pointer;color:#8fc1ff}
+.fsrc div{margin:2px 0 0 2px}
 .fc1{display:flex;gap:6px;align-items:baseline}.fc1 .fd{margin-left:auto;white-space:nowrap}
 .fb{display:inline-block;font-size:11px;border-radius:4px;padding:0 6px;margin-right:4px}
 .fb-c{background:#ff9d2e;color:#2a1500}.fb-s{background:#9b7bff;color:#fff}.fb-sh{background:#3bb6a8;color:#022}
@@ -193,11 +204,13 @@ progress{width:100%;height:10px;accent-color:#5aa0ff}
   </div>
 </div>
 
+<button id="fishhome" class="card" hidden>全体図に戻る</button>
+
 <div class="sheet" id="fish" hidden>
   <div class="card">
     <h2>魚マップ（釣果・目撃）</h2>
-    <div class="row" style="margin:0 0 8px"><input id="fishq" class="fld" style="flex:1;min-width:0" placeholder="魚の名前で探す（方言名でも可）" autocomplete="off">
-      <select id="fishkind" class="fld" style="width:auto"><option value="">釣果と目撃</option><option value="catch">釣果だけ</option><option value="sighting">目撃だけ</option></select></div>
+    <div class="row" id="fishtools" style="margin:0 0 8px;flex-wrap:wrap"><input id="fishq" class="fld" style="flex:1 1 100%;min-width:0" placeholder="魚の名前で探す（方言名でも可）" autocomplete="off">
+      <select id="fishkind" class="fld" style="flex:1 1 100%"><option value="">釣りとダイビング</option><option value="catch">釣り（釣果）だけ</option><option value="sighting">ダイビング・シュノーケル（目撃）だけ</option></select></div>
     <div id="fishbody"></div>
     <div id="fishlist"></div>
     <div class="row"><button id="fishback" hidden>一覧に戻る</button><button id="fishoff">地図から消す</button><button class="pri" id="fishclose">閉じる</button></div>

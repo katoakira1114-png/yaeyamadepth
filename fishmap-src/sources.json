@@ -1,18 +1,121 @@
 {
- "_note": "harvest.py が毎週読む情報源。type: rss（RSS/Atom）, google_news（検索語でニュース検索）, html_links（一覧ページの記事リンク）。yaeyama: true の情報源は地名がなくても八重山の記録として拾う。毎週の更新作業で、よく当たる情報源を足し、何も出ない情報源は enabled:false にする。",
+ "_note": "harvest.py が毎週読む情報源。type: rss（RSS/Atom）, google_news（検索語でニュース検索）, html_links（一覧ページの記事リンク）。yaeyama: true の情報源は地名がなくても八重山の記録として拾う。毎週の更新作業で、よく当たる情報源を足し、何も出ない情報源は enabled:false にする。 backfill_only: true の情報源は workflow_dispatch で backfill（ページ数）を指定したときだけ読む（過去ログの遡り）。inat / gbif は座標・精度・ライセンスつきの観察記録。",
  "sources": [
-  {"name": "あくあの時間 ダイビングログ", "type": "rss", "url": "https://aqua-diving.com/category/divinglog/feed/", "kind": "sighting", "yaeyama": true},
-  {"name": "島つりぐ 検量記録", "type": "rss", "url": "https://shimaturigu.ti-da.net/index.rdf", "kind": "catch", "yaeyama": true},
-  {"name": "ブンブン釣り日記", "type": "rss", "url": "https://bunbun-fishing.com/feed/", "kind": "catch"},
-  {"name": "マリンメイト ブログ", "type": "rss", "url": "https://marinemate.net/blog/feed/", "kind": "sighting", "yaeyama": true},
-  {"name": "南ぬ島ダイブサイト ブログ", "type": "rss", "url": "https://painushima-divesite.com/blog/feed/", "kind": "sighting", "yaeyama": true},
-  {"name": "琉球新報 釣り", "type": "html_links", "url": "https://ryukyushimpo.jp/tag/fishing/", "match": "/(sports|play)/entry-", "kind": "catch"},
-  {"name": "魚速 石垣島", "type": "html_links", "url": "https://plus.uosoku.com/search?lo=%E7%9F%B3%E5%9E%A3%E5%B3%B6", "match": "uosoku\\.com/.*[0-9]{4,}", "kind": "catch", "yaeyama": true},
-  {"name": "ニュース 石垣島 釣り", "type": "google_news", "q": "石垣島 釣り", "kind": "catch"},
-  {"name": "ニュース 石垣島 釣果", "type": "google_news", "q": "石垣島 釣果", "kind": "catch"},
-  {"name": "ニュース 八重山 釣り", "type": "google_news", "q": "八重山 釣り 大会", "kind": "catch"},
-  {"name": "ニュース 西表島 魚", "type": "google_news", "q": "西表島 魚 確認", "kind": "sighting"},
-  {"name": "ニュース 石垣島 ダイビング", "type": "google_news", "q": "石垣島 ダイビング 魚", "kind": "sighting"},
-  {"name": "ニュース 石垣島 珍しい魚", "type": "google_news", "q": "石垣島 珍しい魚", "kind": "sighting"}
+  {
+   "name": "あくあの時間 ダイビングログ",
+   "type": "rss",
+   "url": "https://aqua-diving.com/category/divinglog/feed/",
+   "kind": "sighting",
+   "yaeyama": true
+  },
+  {
+   "name": "島つりぐ 検量記録",
+   "type": "rss",
+   "url": "https://shimaturigu.ti-da.net/index.rdf",
+   "kind": "catch",
+   "yaeyama": true
+  },
+  {
+   "name": "ブンブン釣り日記",
+   "type": "rss",
+   "url": "https://bunbun-fishing.com/feed/",
+   "kind": "catch"
+  },
+  {
+   "name": "マリンメイト ブログ",
+   "type": "rss",
+   "url": "https://marinemate.net/blog/feed/",
+   "kind": "sighting",
+   "yaeyama": true
+  },
+  {
+   "name": "南ぬ島ダイブサイト ブログ",
+   "type": "rss",
+   "url": "https://painushima-divesite.com/blog/feed/",
+   "kind": "sighting",
+   "yaeyama": true
+  },
+  {
+   "name": "琉球新報 釣り",
+   "type": "html_links",
+   "url": "https://ryukyushimpo.jp/tag/fishing/",
+   "match": "/(sports|play)/entry-",
+   "kind": "catch"
+  },
+  {
+   "name": "魚速 石垣島",
+   "type": "html_links",
+   "url": "https://plus.uosoku.com/search?lo=%E7%9F%B3%E5%9E%A3%E5%B3%B6",
+   "match": "uosoku\\.com/.*[0-9]{4,}",
+   "kind": "catch",
+   "yaeyama": true
+  },
+  {
+   "name": "ニュース 石垣島 釣り",
+   "type": "google_news",
+   "q": "石垣島 釣り",
+   "kind": "catch"
+  },
+  {
+   "name": "ニュース 石垣島 釣果",
+   "type": "google_news",
+   "q": "石垣島 釣果",
+   "kind": "catch"
+  },
+  {
+   "name": "ニュース 八重山 釣り",
+   "type": "google_news",
+   "q": "八重山 釣り 大会",
+   "kind": "catch"
+  },
+  {
+   "name": "ニュース 西表島 魚",
+   "type": "google_news",
+   "q": "西表島 魚 確認",
+   "kind": "sighting"
+  },
+  {
+   "name": "ニュース 石垣島 ダイビング",
+   "type": "google_news",
+   "q": "石垣島 ダイビング 魚",
+   "kind": "sighting"
+  },
+  {
+   "name": "ニュース 石垣島 珍しい魚",
+   "type": "google_news",
+   "q": "石垣島 珍しい魚",
+   "kind": "sighting"
+  },
+  {
+   "name": "iNaturalist 八重山（魚・サメエイ・サンゴ類）",
+   "type": "inat",
+   "taxon_id": "47178,47273,47533",
+   "kind": "sighting",
+   "yaeyama": true
+  },
+  {
+   "name": "GBIF 八重山（標本・調査記録）",
+   "type": "gbif",
+   "kind": "sighting",
+   "yaeyama": true
+  },
+  {
+   "name": "あくあの時間 過去ログ",
+   "type": "wp_json",
+   "url": "https://aqua-diving.com",
+   "kind": "sighting",
+   "yaeyama": true,
+   "backfill_only": true
+  },
+  {
+   "name": "南ぬ島ダイブサイト 過去ログ",
+   "type": "html_links",
+   "url": "https://www.painushima-divesite.com/blog/",
+   "paged": "https://www.painushima-divesite.com/blog/page/{n}/",
+   "match": "painushima-divesite\\.com/blog/(?!page/|20[0-9][0-9]/|category/)[^/]+/$",
+   "kind": "sighting",
+   "yaeyama": true,
+   "backfill_only": true
+  }
  ]
 }
