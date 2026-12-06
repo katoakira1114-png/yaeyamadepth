@@ -15,7 +15,7 @@ const TS = 64, N1 = TS + 1; // near tiles: 64 m, 1 m vertices
 const RING = 2, OBJ_RING = 1, GRASS_RING = 1; // tiles kept around the walker (terrain / objects / seagrass)
 const MG = 40, WW = TS + 2 * MG; // margin for the per-tile rasters (coast distance, class blur)
 const FAR = 1600, FST = 16;     // far terrain: ±1.6 km at 16 m
-const RECENTER = 1000;          // rebuild around the walker when farther than this from the scene origin
+const RECENTER = 600;           // rebuild around the walker when farther than this from the scene origin
 const CLS = ['サンゴ・藻（Allen Coral Atlas）', '岩（Allen Coral Atlas）', '砂（Allen Coral Atlas）', 'がれき（Allen Coral Atlas）', '海草（Allen Coral Atlas）', '微細藻マット（Allen Coral Atlas）', '海底（底質データなし）'];
 const BEN_C = [[255, 95, 60], [110, 95, 90], [248, 232, 150], [190, 150, 105], [40, 165, 75], [130, 205, 130]];
 // seabed colours per class (sRGB 0..255) and the generated relief
@@ -368,14 +368,14 @@ function roadMat() {
   if (rMat) return rMat;
   const m = new THREE.MeshLambertMaterial({color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2});
   m.onBeforeCompile = sh => {
-    sh.uniforms.uTint = U.uTint; Object.assign(sh.uniforms, RU_);
+    sh.uniforms.uTint = U.uTint; sh.uniforms.uOrg = U.uOrg; Object.assign(sh.uniforms, RU_);
     sh.vertexShader = 'attribute vec2 aRU;\nattribute vec3 aRA;\nvarying vec2 vRU;\nvarying vec3 vRA;\nvarying vec3 vRW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvRU = aRU; vRA = aRA; vRW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = `varying vec2 vRU;\nvarying vec3 vRA;\nvarying vec3 vRW;\nuniform float uTint;\nuniform sampler2D uRa, uRc;\nuniform vec3 uRaA, uRcA;
+    sh.fragmentShader = `varying vec2 vRU;\nvarying vec3 vRA;\nvarying vec3 vRW;\nuniform float uTint;\nuniform vec2 uOrg;\nuniform sampler2D uRa, uRc;\nuniform vec3 uRaA, uRcA;
 float rh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float rn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(rh(i), rh(i + vec2(1.0, 0.0)), f.x), mix(rh(i + vec2(0.0, 1.0)), rh(i + vec2(1.0, 1.0)), f.x), f.y); }
 float lineAt(float d, float w) { float aa = fwidth(d) + 0.002; return 1.0 - smoothstep(w - aa, w + aa, d); }
 ` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      float k = vRA.x, hw = vRA.y, u = vRU.x, a = vRU.y; vec2 wp = vRW.xz;
+      float k = vRA.x, hw = vRA.y, u = vRU.x, a = vRU.y; vec2 wp = vRW.xz + uOrg;
       float n1 = rn(wp * 0.6), n2 = rn(wp * 2.7 + 3.1), n3 = rn(wp * 13.0);
       // paving: worn asphalt (lighter wheel tracks, darker repair patches) on classes 0–3, pale concrete on the small roads
       vec3 asph = vec3(0.105, 0.105, 0.11) * (0.82 + 0.25 * n1 + 0.12 * n2 + 0.12 * n3);
@@ -451,7 +451,8 @@ function buildTile(ti, tj) {
     const v = j * N1 + i, gx = gx0 + i, gy = gy0 + j, x = MG + i, y = MG + j, wi = Math.min(WW - 1, y) * WW + Math.min(WW - 1, x);
     let h = hb[wi], r, g, b;
     const onLand = h > Z0 + 0.2 && (!sd || sd[wi] > 0);
-    const wet = wetAt(gx, gy);
+    let wet = wetAt(gx, gy);
+    if (wet === 1 && h > Z0 + 2.5) wet = 0; // a mangrove cell on higher ground (10 m raster edge): keep the land height
     if (onLand || wet === 1) {
       // land: soft generated bumps; beach strip: sand; mangrove: low mud flat near the tide
       // roads (and their shoulders) and paved ground are smooth, fields a little rough, the rest gently uneven
@@ -462,7 +463,7 @@ function buildTile(ti, tj) {
       let tb = 0; if (sandy[wi] > 0.05 && sd && sd[wi] < 35) { tb = (1 - sd[wi] / 35) * sandy[wi]; r += (236 - r) * tb; g += (224 - g) * tb; b += (188 - b) * tb; }
       MW[v * MS + 6] = tb;
       if (lcw) { for (let c = 0; c < 5; c++) MW[v * MS + LC_SLOT[c]] = lcw[c * WW * WW + wi] * (1 - tb); } else MW[v * MS + 7] = 1 - tb;
-      if (wet === 1) { h = Math.min(Math.max(h, Z0 - 0.4), Z0 + 0.9) + fbm(gx / 2, gy / 2, 2) * 0.1; r = 92; g = 80; b = 60; MW.fill(0, v * MS, v * MS + MS); MW[v * MS + 5] = 1; }
+      if (wet === 1) { const t = Math.min(1, Math.max(0, (Z0 + 2.5 - h) / 1.5)); h += (Math.min(Math.max(h, Z0 - 0.4), Z0 + 0.9) - h) * t + fbm(gx / 2, gy / 2, 2) * 0.1; r = 92; g = 80; b = 60; MW.fill(0, v * MS, v * MS + MS); MW[v * MS + 5] = 1; }
       K[v] = wet === 1 ? 8 : RD[v] < 0.3 ? 10 : 7;
     } else {
       let dsum = 0, cr0 = 0, cg0 = 0, cb0 = 0, best = 6, bw = 0;
@@ -489,9 +490,10 @@ function buildTile(ti, tj) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(P2, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C2, 3)); const IB = new THREE.InterleavedBuffer(M2, MS); geo.setAttribute('aW0', new THREE.InterleavedBufferAttribute(IB, 4, 0)); geo.setAttribute('aW1', new THREE.InterleavedBufferAttribute(IB, 4, 4)); geo.setAttribute('aW2', new THREE.InterleavedBufferAttribute(IB, 4, 8));
   geo.setIndex(idx); geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, groundMat());
-  const road = segs.length ? buildRoads(segs, gx0, gy0, H) : null;
-  const T = {ti, tj, mesh, road, segs, RD, H, HW, K, WG, objs: null, grass: null, ring: 99};
+  const mesh = new THREE.Mesh(geo, groundMat()); mesh.receiveShadow = true;
+  const road = segs.length ? buildRoads(segs, gx0, gy0, H) : null; if (road) road.receiveShadow = true;
+  const GW = new Float32Array(n); for (let v = 0; v < n; v++) GW[v] = MW[v * MS + 7];
+  const T = {ti, tj, mesh, road, segs, RD, GW, H, HW, K, WG, objs: null, grass: null, ring: 99};
   scene.add(mesh); if (road) scene.add(road);
   return T;
 }
@@ -504,7 +506,7 @@ const TEX = ['sand', 'reef', 'rubble', 'rock', 'seagrass', 'mud', 'beach', 'gras
 const MS = 12; // per-vertex texture weights (one per TEX entry)
 const LC_SLOT = [7, 8, 9, 10, 11]; // land cover → TEX slot: grass, soil, asphalt, concrete, gravel
 let gMat = null, fMat = null;
-const U = {uPhL: {value: null}, uPhH: {value: null}, uEL: {value: 1}, uEH: {value: 1}, uTide: {value: tide}, uMix: {value: 0.75}, uT: {value: 0}, uTint: {value: 0}, uRip: {value: 1}};
+const U = {uOrg: {value: new THREE.Vector2()}, uPhL: {value: null}, uPhH: {value: null}, uEL: {value: 1}, uEH: {value: 1}, uTide: {value: tide}, uMix: {value: 0.75}, uT: {value: 0}, uTint: {value: 0}, uRip: {value: 1}};
 TEX.forEach((_, i) => { U['uX' + i] = {value: null}; U['uA' + i] = {value: new THREE.Vector3(1, 1, 1)}; });
 function makeGround(gen) {
   const m = new THREE.MeshLambertMaterial({vertexColors: true});
@@ -514,6 +516,7 @@ function makeGround(gen) {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = 'attribute vec4 aW0, aW1, aW2;\nvarying vec4 vW0, vW1, vW2;\nvarying vec3 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz; vW0 = aW0; vW1 = aW1; vW2 = aW2;');
     sh.fragmentShader = `varying vec3 vW;\nvarying vec4 vW0, vW1, vW2;\nuniform sampler2D uPhL, uPhH;\nuniform float uEL, uEH, uTide, uMix, uT, uTint, uRip;
+uniform vec2 uOrg;
 ${TEX.map((_, i) => `uniform sampler2D uX${i}; uniform vec3 uA${i};`).join('\n')}
 float caus(vec2 p, float t) { vec2 q = p + vec2(sin(p.y * 1.3 + t), cos(p.x * 1.1 - t * 0.8)); float v = sin(q.x * 2.1) + sin(q.y * 2.3) + sin((q.x + q.y) * 1.7 + t); return pow(max(0.0, 1.0 - abs(v) * 0.6), 3.0); }
 ` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
@@ -531,8 +534,9 @@ float caus(vec2 p, float t) { vec2 q = p + vec2(sin(p.y * 1.3 + t), cos(p.x * 1.
       // generated fine detail below the 1 m mesh. Texture tiles (4 m, normalised by their mean colour so the
       // measured colour stays) where they exist, else procedural sand ripples and reef mottling
       // two samplings of each tile (4 m, and 5.3 m turned by 37°) blended by a slow noise, so the repeat is not seen
-      vec2 tu = vW.xz / 4.0, tu2 = mat2(0.8, -0.6, 0.6, 0.8) * vW.xz / 5.3 + 0.37;
-      float bl = smoothstep(0.3, 0.7, 0.5 + 0.5 * sin(vW.x * 0.071 + sin(vW.z * 0.053) * 2.0) * sin(vW.z * 0.083 + sin(vW.x * 0.047) * 2.0) * 1.6);
+      vec2 wg = vW.xz + uOrg; // map-anchored, so the pattern does not jump when the scene origin moves
+      vec2 tu = wg / 4.0, tu2 = mat2(0.8, -0.6, 0.6, 0.8) * wg / 5.3 + 0.37;
+      float bl = smoothstep(0.3, 0.7, 0.5 + 0.5 * sin(wg.x * 0.071 + sin(wg.y * 0.053) * 2.0) * sin(wg.y * 0.083 + sin(wg.x * 0.047) * 2.0) * 1.6);
       vec3 det = vec3(0.0); float ws = 0.0;
       ${TEX.map((_, i) => `{ float w = ${['vW0', 'vW1', 'vW2'][i >> 2]}.${'xyzw'[i % 4]}; if (w > 0.01) { det += w * mix(texture2D(uX${i}, tu).rgb, texture2D(uX${i}, tu2).rgb, bl) / uA${i}; ws += w; } }`).join('\n      ')}
       diffuseColor.rgb *= det + (1.0 - min(ws, 1.0));
@@ -579,6 +583,7 @@ async function genTex(name) { // a generated seamless tile and its mean (linear)
   } catch (e) { return null; }
 }
 function setPhotoUniforms() {
+  U.uOrg.value.set(((ox % 2120) + 2120) % 2120, ((oy % 2120) + 2120) % 2120);
   const blank = blankTex();
   U.uPhL.value = photo.lo ? photo.lo.tex : blank; U.uEL.value = photo.lo ? photo.lo.E : 1;
   U.uPhH.value = photo.hi ? photo.hi.tex : blank; U.uEH.value = photo.hi ? photo.hi.E : 1;
@@ -620,6 +625,11 @@ function geos() {
     for (let i = 0; i < p.count; i++) { const y = p.getY(i) + 0.175, t = y / 0.35; p.setXYZ(i, p.getX(i) * (1 - t * 0.7) + t * t * 0.06, y, 0); }
     g.rotateY(k / 5 * Math.PI + 0.3); g.translate(Math.cos(k * 2.1) * 0.05, 0, Math.sin(k * 2.1) * 0.05); g.computeVertexNormals(); bl.push(g); }
   G.grass = mergeGeos(bl);
+  // land grass tuft: three crossed tapering blades, one segment each (light: 6 triangles)
+  const lb = []; for (let k = 0; k < 4; k++) { const g = new THREE.PlaneGeometry(0.035, 0.22, 1, 1), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const y = p.getY(i) + 0.11, t = y / 0.22; p.setXYZ(i, p.getX(i) * (1 - t * 0.9) + t * t * 0.06, y, 0); }
+    g.rotateY(k / 4 * Math.PI * 2 + 0.4); g.translate(Math.cos(k * 1.9) * 0.04, 0, Math.sin(k * 1.9) * 0.04); g.computeVertexNormals(); lb.push(g); }
+  G.lgrass = mergeGeos(lb);
   // mangrove: prop roots arching from the trunk into the mud, trunk, and a crown of leaf blobs
   const rt = []; for (let k = 0; k < 7; k++) { const a = k / 7 * Math.PI * 2, r = 0.9 + (k % 3) * 0.25;
     const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 1.4, 0), new THREE.Vector3(Math.cos(a) * r * 0.5, 1.3, Math.sin(a) * r * 0.5), new THREE.Vector3(Math.cos(a) * r, -0.1, Math.sin(a) * r));
@@ -630,14 +640,21 @@ function geos() {
   G.mgLeaf = mergeGeos(lv);
   // land tree
   const tt = new THREE.CylinderGeometry(0.12, 0.18, 1, 6); tt.translate(0, 0.5, 0); G.trunk = tt;
-  const cn = new THREE.IcosahedronGeometry(1, 1); cn.scale(1, 0.8, 1); G.crown = cn;
+  // crown: a cluster of irregular leaf lobes, darker underneath and inside (vertex colours × instance colour)
+  { const lobes = [[0, 0, 0, 0.85], [0.55, 0.05, 0.1, 0.62], [-0.5, 0.1, 0.25, 0.6], [0.1, 0.0, -0.58, 0.6], [-0.2, 0.12, 0.55, 0.55], [0.05, 0.48, 0.05, 0.6], [0.45, 0.38, -0.3, 0.45], [-0.42, 0.35, -0.2, 0.45]];
+    const P = [], Nn = [], Cc = [];
+    for (const [lx, ly, lz, lr] of lobes) { const ge0 = new THREE.IcosahedronGeometry(lr, 2), ge = ge0.index ? ge0.toNonIndexed() : ge0, p = ge.attributes.position;
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), f = 1 + (vnoise(x * 4 + lx * 9, y * 4 + z * 3 + ly * 7) - 0.5) * 0.45; p.setXYZ(i, x * f + lx, y * f * 0.85 + ly, z * f + lz); }
+      ge.computeVertexNormals();
+      for (let i = 0; i < p.count; i++) { P.push(p.getX(i), p.getY(i), p.getZ(i)); Nn.push(ge.attributes.normal.getX(i), ge.attributes.normal.getY(i), ge.attributes.normal.getZ(i)); const y = p.getY(i), sh = 0.55 + 0.45 * Math.min(1, Math.max(0, (y + 0.7) / 1.4)), sp = 0.9 + vnoise(p.getX(i) * 11, p.getZ(i) * 11 + y * 7) * 0.2; Cc.push(sh * sp, sh * sp * 1.02, sh * sp * 0.9); } }
+    const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); cg.setAttribute('normal', new THREE.Float32BufferAttribute(Nn, 3)); cg.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3)); G.crown = cg; }
   // concrete utility pole with a crossarm
   const pc = new THREE.CylinderGeometry(0.12, 0.17, 11, 7); pc.translate(0, 5.5, 0); const pa = new THREE.BoxGeometry(1.7, 0.1, 0.1); pa.translate(0, 10.3, 0);
   const pt = new THREE.CylinderGeometry(0.22, 0.22, 0.8, 8); pt.translate(0.3, 8.6, 0); G.pole = mergeGeos([pc, pa]); G.trans = pt;
   G.mat = {
     coral: new THREE.MeshLambertMaterial({color: 0xffffff, side: THREE.DoubleSide}), rock: new THREE.MeshLambertMaterial({color: 0xffffff}),
     grass: new THREE.MeshLambertMaterial({color: 0xffffff, side: THREE.DoubleSide}), fan: new THREE.MeshLambertMaterial({color: 0xffffff, side: THREE.DoubleSide}),
-    wood: new THREE.MeshLambertMaterial({color: 0x6b5236}), pole: new THREE.MeshLambertMaterial({color: 0xffffff}), wire: new THREE.LineBasicMaterial({color: 0x1c1c1c}), bark: new THREE.MeshLambertMaterial({color: 0xffffff}), leaf: new THREE.MeshLambertMaterial({color: 0xffffff}),
+    wood: new THREE.MeshLambertMaterial({color: 0x6b5236}), pole: new THREE.MeshLambertMaterial({color: 0xffffff}), wire: new THREE.LineBasicMaterial({color: 0x1c1c1c}), bark: new THREE.MeshLambertMaterial({color: 0xffffff}), leaf: new THREE.MeshLambertMaterial({color: 0xffffff}), crown: new THREE.MeshLambertMaterial({color: 0xffffff, vertexColors: true}),
   };
   // seagrass sways a little
   G.mat.grass.onBeforeCompile = sh => { sh.uniforms.uT = G.uT; sh.vertexShader = 'uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat sw = position.y * position.y * 1.2; vec4 wp = instanceMatrix * vec4(0.,0.,0.,1.); transformed.x += sin(uT * 1.3 + wp.x * 0.7 + wp.z * 0.4) * sw * 0.35; transformed.z += cos(uT * 1.1 + wp.z * 0.6) * sw * 0.2;'); };
@@ -693,7 +710,7 @@ function poles(T) {
 }
 function buildObjects(T, withGrass) {
   geos();
-  const gx0 = T.ti * TS, gy0 = T.tj * TS, L1 = {branch: [], table: [], massive: [], fan: [], rock: [], mgW: [], mgL: [], trunk: [], crown: [], grass: []};
+  const gx0 = T.ti * TS, gy0 = T.tj * TS, L1 = {branch: [], table: [], massive: [], fan: [], rock: [], mgW: [], mgL: [], trunk: [], crown: [], grass: [], lgrass: []};
   for (let j = 0; j < TS; j++) for (let i = 0; i < TS; i++) {
     const gx = gx0 + i, gy = gy0 + j, v = j * N1 + i, k = T.K[v], h = T.H[v], r = hash(gx * 3 + 1, gy * 7 + 2), r2 = hash(gx + 91, gy - 37), r3 = hash(gx - 13, gy + 57);
     if (k === 9 || capFoot(gx, gy)) continue;
@@ -704,7 +721,9 @@ function buildObjects(T, withGrass) {
     }
     if (k === 10) continue;
     if (k === 7) { // land: trees from the canopy-height layer (10 m cells)
-      if (i % 5 === 0 && j % 5 === 0 && T.RD[v] > 1.5) { const th = treeAt(gx, gy); if (th > 1.5 && r < 0.55) { const s = Math.min(th, 18); L1.trunk.push({x, y, z, sx: 1 + s / 25, sy: s * 0.5, sz: 1 + s / 25, c: 0x8a7050}); L1.crown.push({x, y: y + s * 0.62, z, sx: s * 0.3 + 1.2, sy: s * 0.26 + 0.9, sz: s * 0.3 + 1.2, ry: r3 * 6, c: [0x4f8a3c, 0x5c9440, 0x46803a][Math.floor(r2 * 3)], l: (r2 - 0.5) * 0.1}); } }
+      if (i % 5 === 0 && j % 5 === 0 && T.RD[v] > 1.5) { const th = treeAt(gx, gy); if (th > 1.5 && r < 0.55) { const s = Math.min(th, 18); L1.trunk.push({x, y, z, sx: 1 + s / 25, sy: s * 0.5, sz: 1 + s / 25, c: 0x8a7050}); L1.crown.push({x, y: y + s * 0.62, z, sx: s * 0.3 + 1.2, sy: s * 0.26 + 0.9, sz: s * 0.3 + 1.2, ry: r3 * 6, c: [0x4a7f36, 0x5b8f3c, 0x3f7434, 0x6a9442, 0x557a30][Math.floor(r2 * 5)], l: (r2 - 0.5) * 0.12}); } }
+      // grass blades on grassy ground near the walker (not on roads and paved ground)
+      if (withGrass && T.GW[v] > 0.45 && T.RD[v] > 0.6 && r2 < 0.45 * T.GW[v]) L1.lgrass.push({x, y: y - 0.03, z, sx: 1.3, sy: 0.7 + r3 * 0.8, sz: 1.3, ry: r * 6.28, c: [0x7a9a48, 0x8fa452, 0x6e8c3c, 0x9aa25a][Math.floor(r3 * 4)], l: (r - 0.5) * 0.1});
       continue;
     }
     if (depth < 0.05) continue;
@@ -723,9 +742,11 @@ function buildObjects(T, withGrass) {
   }
   const g = new THREE.Group(), M = G.mat;
   for (const m of [inst(G.branch, M.coral, L1.branch), inst(G.table, M.coral, L1.table), inst(G.massive, M.coral, L1.massive), inst(G.fan, M.fan, L1.fan), inst(G.rock, M.rock, L1.rock),
-    inst(G.mgWood, M.wood, L1.mgW, 0x6b5236), inst(G.mgLeaf, M.leaf, L1.mgL), inst(G.trunk, M.bark, L1.trunk, 0x8a7050), inst(G.crown, M.leaf, L1.crown)]) if (m) g.add(m);
-  const pw = poles(T); if (pw) g.add(pw);
-  const gr = inst(G.grass, M.grass, L1.grass);
+    inst(G.mgWood, M.wood, L1.mgW, 0x6b5236), inst(G.mgLeaf, M.leaf, L1.mgL), inst(G.trunk, M.bark, L1.trunk, 0x8a7050), inst(G.crown, M.crown, L1.crown)]) if (m) g.add(m);
+  for (const m of g.children) if (m.geometry === G.trunk || m.geometry === G.crown || m.geometry === G.mgWood || m.geometry === G.mgLeaf) m.castShadow = true;
+  const pw = poles(T); if (pw) { pw.traverse(m => { if (m.isInstancedMesh) m.castShadow = true; }); g.add(pw); }
+  let gr = inst(G.grass, M.grass, L1.grass); const lg = inst(G.lgrass, M.grass, L1.lgrass);
+  if (lg) { if (gr) { const gg = new THREE.Group(); gg.add(gr, lg); gr = gg; } else gr = lg; }
   return {g, gr, counts: Object.fromEntries(Object.entries(L1).map(([k, v]) => [k, v.length]))};
 }
 
@@ -837,13 +858,13 @@ function walkBuildings(R) {
     }
   }
   const g = new THREE.Group();
-  const mesh = (D, mat) => { if (!D.p.length) return; const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(D.p, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(D.u, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(D.c, 3)); geo.computeVertexNormals(); g.add(new THREE.Mesh(geo, mat)); };
+  const mesh = (D, mat) => { if (!D.p.length) return; const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(D.p, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(D.u, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(D.c, 3)); geo.computeVertexNormals(); const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; g.add(m); };
   S.forEach((D, k) => mesh(D, new THREE.MeshLambertMaterial({map: T.walls[k], vertexColors: true, side: THREE.DoubleSide})));
   mesh(RT, new THREE.MeshLambertMaterial({map: T.roofTile, vertexColors: true, side: THREE.DoubleSide}));
   mesh(RF, new THREE.MeshLambertMaterial({map: T.roofFlat, vertexColors: true, side: THREE.DoubleSide}));
   if (tanks.length) {
     if (!G.tank) { const c = new THREE.CylinderGeometry(0.6, 0.6, 1.3, 12); c.translate(0, 1.35, 0); const st = new THREE.BoxGeometry(1.1, 0.7, 1.1); st.translate(0, 0.35, 0); G.tank = mergeGeos([c, st]); }
-    g.add(inst(G.tank, new THREE.MeshLambertMaterial({color: 0xffffff}), tanks));
+    const tk = inst(G.tank, new THREE.MeshLambertMaterial({color: 0xffffff}), tanks); tk.castShadow = true; g.add(tk);
   }
   return g;
 }
@@ -901,7 +922,7 @@ const capFoot = (gx, gy) => !!capInfo && capInfo.foot.has(Math.floor(gx) + ',' +
 // ---------- measured / generated view ----------
 function applySrc() {
   U.uTint.value = src === 2 ? 1 : 0;
-  if (G.mat) for (const k of ['coral', 'rock', 'grass', 'fan', 'wood', 'bark', 'leaf', 'pole']) { G.mat[k].emissive.setHex(src === 2 ? 0x7a3a00 : 0); }
+  if (G.mat) for (const k of ['coral', 'rock', 'grass', 'fan', 'wood', 'bark', 'leaf', 'pole', 'crown']) { G.mat[k].emissive.setHex(src === 2 ? 0x7a3a00 : 0); }
   for (const T of tiles.values()) { if (T.mesh) T.mesh.visible = src !== 1; if (T.road) T.road.visible = src !== 1; if (T.objs) T.objs.visible = src !== 1; if (T.grass) T.grass.visible = src !== 1; }
   farHole();
 }
@@ -967,7 +988,7 @@ function setup() {
   <button id="wvback">◀ 戻る</button>
   <button id="wvxr" hidden>VRで入る</button>
   <button id="wvview">一人称</button>
-  <button id="wvrun">普通</button><input type="range" id="wvsp" min="2" max="40" step="1" style="width:90px"><b id="wvspv"></b>
+  <button id="wvrun">普通</button><input type="range" id="wvsp" min="2" max="80" step="1" style="width:90px"><b id="wvspv"></b>
   <label><input type="checkbox" id="wvimg" checked> 写真で底質補正</label>
   <select id="wvsrc"><option value="0">実測＋補完</option><option value="1">実測だけ</option><option value="2">補完を色付き</option></select>
   <span>潮位 <b id="wvtv"></b></span><input type="range" id="wvtide" min="0" max="2.2" step="0.1" style="width:110px">
@@ -985,28 +1006,33 @@ function setup() {
 ・建物: 形と高さは地図データ、見た目は推定です。航空写真で屋根が赤い平屋は赤瓦の寄棟、ほかはコンクリートの陸屋根（手すり壁・給水タンク付き）にしています<br>
 ・撮影した立体（実測）がある所は、それを優先して表示します。「実測だけ」で補った部分を隠し、「補完を色付き」で補った部分をだいだい色にします。<br>
 ・高さは最低水面が基準。潮位は石垣の平均水面を約1.0mとした目安です。<br>
-操作: PCは W A S D／矢印で移動、ドラッグで向き、ホイールで寄る・引く、Shiftで一時的に速く、「ゆっくり／普通／高速」ボタンとつまみで速さ（時速2〜40km）、Space/C で浮く・沈む。スマホは左の丸で移動、画面ドラッグで向き、2本指でつまんで寄る・引く（三人称のとき）、▲▼で浮く・沈む。VRゴーグルは左スティックで移動、右スティックで向きと上下。</div>`;
+操作: PCは W A S D／矢印で移動、ドラッグで向き、ホイールで寄る・引く、Shiftで一時的に速く、「ゆっくり／普通／高速」ボタンとつまみで速さ（時速2〜80km）、Space/C で浮く・沈む。スマホは左の丸で移動、画面ドラッグで向き、2本指でつまんで寄る・引く（三人称のとき）、▲▼で浮く・沈む。VRゴーグルは左スティックで移動、右スティックで向きと上下。</div>`;
   document.body.appendChild(root);
 
   renderer = new THREE.WebGLRenderer({canvas: $('wvc'), antialias: true});
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   renderer.xr.enabled = true;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0xcfe8f5, 200, 3000);
   hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 1.2); scene.add(hemi);
-  sun = new THREE.DirectionalLight(0xfff4e0, 1.6); sun.position.set(-300, 600, -200); scene.add(sun);
+  // sun with soft shadows in a ±70 m box that follows the walker (trees, buildings, poles and the avatar cast them)
+  sun = new THREE.DirectionalLight(0xfff4e0, 1.7); sun.position.set(-150, 300, -100); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, {left: -70, right: 70, top: 70, bottom: -70, near: 10, far: 900}); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.4;
+  scene.add(sun); scene.add(sun.target);
   sky = makeSky(); scene.add(sky);
   water = makeWater(); scene.add(water);
   cam = new THREE.PerspectiveCamera(65, 1, 0.1, 12000);
   dolly = new THREE.Group(); dolly.add(cam); scene.add(dolly);
-  avatar = makeAvatar(); scene.add(avatar);
+  avatar = makeAvatar(); avatar.traverse(m => { m.castShadow = true; }); scene.add(avatar);
 
   $('wvback').onclick = close;
   $('wvview').onclick = () => { firstPerson = !firstPerson; $('wvview').textContent = firstPerson ? '三人称' : '一人称'; };
   // speed: three presets (slow 3 km/h, normal 12 km/h, fast 30 km/h) and a slider 2–40 km/h for fine tuning
-  const SPD = [['ゆっくり', 3], ['普通', 12], ['高速', 30]];
-  const showSp = () => { $('wvsp').value = kmh; $('wvspv').textContent = kmh + 'km/h'; $('wvrun').textContent = kmh < 6 ? SPD[0][0] : kmh < 18 ? SPD[1][0] : SPD[2][0]; localStorage.setItem('wvkmh', kmh); };
-  $('wvrun').onclick = () => { const i = kmh < 6 ? 0 : kmh < 18 ? 1 : 2; kmh = SPD[(i + 1) % 3][1]; showSp(); };
+  const SPD = [['ゆっくり', 3], ['普通', 12], ['高速', 30], ['車なみ', 60]];
+  const spIdx = () => kmh < 6 ? 0 : kmh < 18 ? 1 : kmh < 45 ? 2 : 3;
+  const showSp = () => { $('wvsp').value = kmh; $('wvspv').textContent = kmh + 'km/h'; $('wvrun').textContent = SPD[spIdx()][0]; localStorage.setItem('wvkmh', kmh); };
+  $('wvrun').onclick = () => { kmh = SPD[(spIdx() + 1) % SPD.length][1]; showSp(); };
   $('wvsp').oninput = e => { kmh = +e.target.value; showSp(); };
   showSp();
   $('wvimg').onchange = e => { imgFix = e.target.checked; rebuildAll(); };
@@ -1043,7 +1069,10 @@ function setup() {
     try { const s = await navigator.xr.requestSession('immersive-vr', {optionalFeatures: ['local-floor', 'bounded-floor']}); renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(s); firstPerson = true; }
     catch (e) { A.toast('VRを開始できませんでした（' + e.message + '）'); }
   };
-  window.__wv = {get pos() { return pos; }, get tiles() { return tiles; }, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, set fp(v) { firstPerson = v; }, move: (dx, dz) => { pos.x += dx; pos.z += dz; pos.y = groundAt(pos.x, pos.z); }, teleport: (gx, gy) => { pos.set(gx - ox, groundAt(gx - ox, gy - oy), gy - oy); }, stats, look: (gx, gy, w, sc) => { // photo and drying-reef mask around a spot, as images
+  window.__wv = {get pos() { return pos; }, get tiles() { return tiles; }, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, set fp(v) { firstPerson = v; }, set dist(v) { camDist = v; }, dbg: () => ({bld: bldG ? bldG.children.length : -1, inScene: bldG ? scene.children.includes(bldG) : null, extras: extras ? extras.children.length : -1, far: !!far, stat: bStat, ox, oy}), pits: () => { // height outliers on the 1 m ground: points far below / above their 8 neighbours, and steps between tiles
+    const out = [], st = []; for (const T of tiles.values()) for (let j = 1; j < TS; j++) for (let i = 1; i < TS; i++) { const v = j * N1 + i, H = T.H; let s2 = 0; for (const o of [-1, 1, -N1, N1, -N1 - 1, -N1 + 1, N1 - 1, N1 + 1]) s2 += H[v + o]; const d = H[v] - s2 / 8; if (Math.abs(d) > 0.8) out.push([+d.toFixed(2), T.K[v], ...A.g2ll(T.ti * TS + i, T.tj * TS + j).map(x => +x.toFixed(5))]); }
+    for (const T of tiles.values()) { const R = tiles.get(tileKey(T.ti + 1, T.tj)); if (R) for (let j = 0; j <= TS; j++) { const d = T.H[j * N1 + TS] - R.H[j * N1]; if (Math.abs(d) > 0.05) st.push([+d.toFixed(2), T.ti, T.tj, j]); } }
+    return {n: out.length, worst: out.sort((a, b) => Math.abs(b[0]) - Math.abs(a[0])).slice(0, 8), seams: st.length, seamWorst: st.sort((a, b) => Math.abs(b[0]) - Math.abs(a[0])).slice(0, 4)}; }, move: (dx, dz) => { pos.x += dx; pos.z += dz; pos.y = groundAt(pos.x, pos.z); }, teleport: (gx, gy) => { pos.set(gx - ox, groundAt(gx - ox, gy - oy), gy - oy); }, stats, look: (gx, gy, w, sc) => { // photo and drying-reef mask around a spot, as images
     const x0 = gx - w * sc / 2, y0 = gy - w * sc / 2, ph = photoRaster(x0, y0, w, sc) || new Uint8ClampedArray(w * w * 4); const c = cvs(w * 3, w), g = c.getContext('2d'), im = g.createImageData(w, w); im.data.set(ph); g.putImageData(im, 0, 0);
     const f = whiteFlags(ph, w, x0, y0, sc), hh = new Float32Array(w * w); for (let i = 0; i < w * w; i++) hh[i] = baseH(x0 + (i % w + 0.5) * sc, y0 + (Math.floor(i / w) + 0.5) * sc);
     const sm = f ? surfGate(f, w, i => hh[i], acaRaster(x0, y0, w, sc), Math.max(1, Math.round(6 / sc)), Math.max(1, Math.round(3 / sc))) : new Float32Array(w * w), m2 = g.createImageData(w, w);
@@ -1103,6 +1132,28 @@ async function start(gx, gy) {
   if (!localStorage.getItem('wvinfo')) $('wvinfo').hidden = false;
   running = true; last = performance.now(); renderer.setAnimationLoop(frame);
 }
+// Move the scene origin to the walker without stopping: the new photo windows and data are loaded while walking,
+// then every world object is shifted at once and the far terrain, buildings and filmed 3D are rebuilt in the background.
+let recentering = false;
+async function recenter() {
+  recentering = true; const gen = startGen;
+  const nx = Math.round((pos.x + ox) / TS) * TS, ny = Math.round((pos.z + oy) / TS) * TS;
+  try {
+    await ensureData(nx, ny, 2 * TS * RING + 200);
+    const lo = L && L.photoWindow ? L.photoWindow('lo', nx, ny) : null, hi = L && L.photoWindow ? L.photoWindow('hi', nx, ny) : null;
+    await Promise.all([lo && lo.ready, hi && hi.ready]);
+    if (gen !== startGen) { for (const p of [lo, hi]) if (p) p.tex.dispose(); return; }
+    const dx = nx - ox, dz = ny - oy, sh = o => { if (o) { o.position.x -= dx; o.position.z -= dz; } };
+    for (const T of tiles.values()) { sh(T.mesh); sh(T.road); sh(T.objs); sh(T.grass); }
+    sh(far); sh(extras); sh(bldG); sh(capMesh);
+    ox = nx; oy = ny; pos.x -= dx; pos.z -= dz;
+    for (const k of ['lo', 'hi']) if (photo[k]) photo[k].tex.dispose();
+    photo.lo = lo; photo.hi = hi; setPhotoUniforms();
+    update(true);
+    farPending = true;
+    ensureData(nx, ny, FAR + 400).then(() => { if (gen !== startGen) return; buildFar(); buildExtras(); buildCaptured(); applySrc(); farPending = false; });
+  } finally { recentering = false; }
+}
 function rebuildAll() { const gx = pos.x + ox, gy = pos.z + oy; start(gx, gy); }
 function rebuildObjects() { for (const T of tiles.values()) dropObjs(T); update(true); }
 function ring(T, ci, cj) { return Math.max(Math.abs(T.ti - ci), Math.abs(T.tj - cj)); }
@@ -1111,7 +1162,9 @@ function update(force) {
   const gx = pos.x + ox, gy = pos.z + oy, ci = Math.floor(gx / TS), cj = Math.floor(gy / TS);
   if (!force && update.c === ci + ',' + cj) return; update.c = ci + ',' + cj;
   queue = [];
-  for (const [k, T] of tiles) { const r = ring(T, ci, cj); if (r > RING + 1) { dropTile(T); tiles.delete(k); } else if (r > OBJ_RING + 1) dropObjs(T); else if (r > GRASS_RING && T.grass) { scene.remove(T.grass); T.grass.traverse(m => { if (m.isInstancedMesh) m.dispose(); }); T.grass = null; } }
+  let dropped = false;
+  for (const [k, T] of tiles) { const r = ring(T, ci, cj); if (r > RING + 1) { dropTile(T); tiles.delete(k); dropped = true; } else if (r > OBJ_RING + 1) dropObjs(T); else if (r > GRASS_RING && T.grass) { scene.remove(T.grass); T.grass.traverse(m => { if (m.isInstancedMesh) m.dispose(); }); T.grass = null; } }
+  if (dropped) farHole(); // the far terrain must close the gap the dropped tiles leave
   const want = [];
   for (let dj = -RING; dj <= RING; dj++) for (let di = -RING; di <= RING; di++) want.push([ci + di, cj + dj, Math.max(Math.abs(di), Math.abs(dj))]);
   want.sort((a, b) => a[2] - b[2]);
@@ -1171,13 +1224,13 @@ function frame(now) {
     if (pos.y < g2 + 0.01 && !up) pos.y = g2;
   } else pos.y += (g2 - pos.y) * Math.min(1, dt * 12);
   if (pos.y < g2) pos.y = g2;
-  if (Math.hypot(pos.x, pos.z) > RECENTER && !busy) { rebuildAll(); return; }
+  if (Math.hypot(pos.x, pos.z) > RECENTER && !busy && !recentering) recenter();
   update(false); step();
   // avatar & camera
   const moving = ml > 0.05; walkPhase += moving ? dt * Math.min(14, 3 + sp * 1.6) : 0;
   avatar.position.copy(pos); avatar.rotation.y = heading; const AU = avatar.userData, sw = moving ? Math.sin(walkPhase) * 0.6 : 0;
   AU.legL.rotation.x = sw; AU.legR.rotation.x = -sw; AU.armL.rotation.x = -sw * 0.7; AU.armR.rotation.x = sw * 0.7;
-  const swim = tide - g2 > 1.2 && pos.y > g2 + 0.3; avatar.rotation.x = swim && moving ? -1.1 : 0;
+  avatar.rotation.x = 0; // always upright, facing the view direction
   avatar.visible = !firstPerson && !xr;
   dolly.position.copy(pos); dolly.rotation.set(0, xr ? yaw : 0, 0);
   if (!xr) {
@@ -1189,6 +1242,7 @@ function frame(now) {
     }
   }
   // water, underwater look
+  sun.position.set(pos.x - 150, pos.y + 300, pos.z - 100); sun.target.position.copy(pos);
   water.position.set(pos.x, tide, pos.z); water.userData.nt.offset.set(now * 0.00001, now * 0.000007); sky.position.copy(pos);
   const eyeY = xr ? renderer.xr.getCamera().getWorldPosition(new THREE.Vector3()).y : cam.getWorldPosition(new THREE.Vector3()).y, under = eyeY < tide;
   if (under) { scene.fog.color.setHex(0x1f7f9a); scene.fog.near = 0.5; scene.fog.far = 38; sky.visible = false; scene.background = new THREE.Color(0x1f7f9a); hemi.intensity = 1.0; }
