@@ -15,7 +15,7 @@ const TS = 64, N1 = TS + 1; // near tiles: 64 m, 1 m vertices
 const RING = 2, OBJ_RING = 1, GRASS_RING = 1; // tiles kept around the walker (terrain / objects / seagrass)
 const MG = 40, WW = TS + 2 * MG; // margin for the per-tile rasters (coast distance, class blur)
 const FAR = 1600, FST = 16;     // far terrain: ±1.6 km at 16 m
-const RECENTER = 700;           // rebuild around the walker when farther than this from the scene origin
+const RECENTER = 1000;          // rebuild around the walker when farther than this from the scene origin
 const CLS = ['サンゴ・藻（Allen Coral Atlas）', '岩（Allen Coral Atlas）', '砂（Allen Coral Atlas）', 'がれき（Allen Coral Atlas）', '海草（Allen Coral Atlas）', '微細藻マット（Allen Coral Atlas）', '海底（底質データなし）'];
 const BEN_C = [[255, 95, 60], [110, 95, 90], [248, 232, 150], [190, 150, 105], [40, 165, 75], [130, 205, 130]];
 // seabed colours per class (sRGB 0..255) and the generated relief
@@ -23,7 +23,8 @@ const SEA_COL = [[150, 120, 92], [118, 108, 98], [226, 214, 176], [196, 178, 146
 
 let A = null, L = null, root = null, renderer, scene, cam, dolly, avatar, water, sky, sun, hemi;
 let ox = 0, oy = 0;        // scene origin in grid metres (scene x = gx - ox, z = gy - oy)
-let pos = new THREE.Vector3(), yaw = 0, pitch = -0.1, firstPerson = false, run = false, tide = Z0, imgFix = true;
+let camDist = 4.5;          // third-person camera distance (pinch / wheel)
+let pos = new THREE.Vector3(), yaw = 0, pitch = -0.1, firstPerson = false, kmh = +(localStorage.getItem('wvkmh') || 12), tide = Z0, imgFix = true;
 let capInfo = null, capMesh = null, src = 0, intertidal = true, farSurf = [], bldG = null; // src: 0 all, 1 measured only, 2 generated tinted
 let tiles = new Map(), queue = [], far = null, extras = null, coast = null, photo = {lo: null, hi: null}, phMat = [];
 let running = false, last = 0, walkPhase = 0, joy = {x: 0, y: 0}, keys = new Set(), vert = 0, hudT = 0, busy = false;
@@ -966,7 +967,7 @@ function setup() {
   <button id="wvback">◀ 戻る</button>
   <button id="wvxr" hidden>VRで入る</button>
   <button id="wvview">一人称</button>
-  <button id="wvrun">歩く</button>
+  <button id="wvrun">普通</button><input type="range" id="wvsp" min="2" max="40" step="1" style="width:90px"><b id="wvspv"></b>
   <label><input type="checkbox" id="wvimg" checked> 写真で底質補正</label>
   <select id="wvsrc"><option value="0">実測＋補完</option><option value="1">実測だけ</option><option value="2">補完を色付き</option></select>
   <span>潮位 <b id="wvtv"></b></span><input type="range" id="wvtide" min="0" max="2.2" step="0.1" style="width:110px">
@@ -984,7 +985,7 @@ function setup() {
 ・建物: 形と高さは地図データ、見た目は推定です。航空写真で屋根が赤い平屋は赤瓦の寄棟、ほかはコンクリートの陸屋根（手すり壁・給水タンク付き）にしています<br>
 ・撮影した立体（実測）がある所は、それを優先して表示します。「実測だけ」で補った部分を隠し、「補完を色付き」で補った部分をだいだい色にします。<br>
 ・高さは最低水面が基準。潮位は石垣の平均水面を約1.0mとした目安です。<br>
-操作: PCは W A S D／矢印で移動、ドラッグで向き、Shiftで走る、Space/C で浮く・沈む。スマホは左の丸で移動、画面ドラッグで向き、▲▼で浮く・沈む。VRゴーグルは左スティックで移動、右スティックで向きと上下。</div>`;
+操作: PCは W A S D／矢印で移動、ドラッグで向き、ホイールで寄る・引く、Shiftで一時的に速く、「ゆっくり／普通／高速」ボタンとつまみで速さ（時速2〜40km）、Space/C で浮く・沈む。スマホは左の丸で移動、画面ドラッグで向き、2本指でつまんで寄る・引く（三人称のとき）、▲▼で浮く・沈む。VRゴーグルは左スティックで移動、右スティックで向きと上下。</div>`;
   document.body.appendChild(root);
 
   renderer = new THREE.WebGLRenderer({canvas: $('wvc'), antialias: true});
@@ -1002,7 +1003,12 @@ function setup() {
 
   $('wvback').onclick = close;
   $('wvview').onclick = () => { firstPerson = !firstPerson; $('wvview').textContent = firstPerson ? '三人称' : '一人称'; };
-  $('wvrun').onclick = () => { run = !run; $('wvrun').textContent = run ? '走る' : '歩く'; };
+  // speed: three presets (slow 3 km/h, normal 12 km/h, fast 30 km/h) and a slider 2–40 km/h for fine tuning
+  const SPD = [['ゆっくり', 3], ['普通', 12], ['高速', 30]];
+  const showSp = () => { $('wvsp').value = kmh; $('wvspv').textContent = kmh + 'km/h'; $('wvrun').textContent = kmh < 6 ? SPD[0][0] : kmh < 18 ? SPD[1][0] : SPD[2][0]; localStorage.setItem('wvkmh', kmh); };
+  $('wvrun').onclick = () => { const i = kmh < 6 ? 0 : kmh < 18 ? 1 : 2; kmh = SPD[(i + 1) % 3][1]; showSp(); };
+  $('wvsp').oninput = e => { kmh = +e.target.value; showSp(); };
+  showSp();
   $('wvimg').onchange = e => { imgFix = e.target.checked; rebuildAll(); };
   $('wvsrc').onchange = e => { src = +e.target.value; applySrc(); };
   $('wvtide').value = tide; $('wvtv').textContent = tide.toFixed(1) + 'm';
@@ -1018,9 +1024,17 @@ function setup() {
   J.onpointerup = J.onpointercancel = () => { jid = null; joy.x = joy.y = 0; K.style.left = K.style.top = '40px'; };
   // look by dragging the view
   const C = $('wvc'); let drag = null;
-  C.onpointerdown = e => { drag = [e.clientX, e.clientY]; C.setPointerCapture(e.pointerId); };
-  C.onpointermove = e => { if (!drag) return; yaw -= (e.clientX - drag[0]) * 0.005; pitch = Math.max(-1.3, Math.min(1.2, pitch - (e.clientY - drag[1]) * 0.004)); drag = [e.clientX, e.clientY]; };
-  C.onpointerup = C.onpointercancel = () => { drag = null; };
+  // one finger / mouse drag turns the view; two fingers pinch (and the wheel) zoom the third-person camera
+  const P = new Map(); let pinch0 = 0, dist0 = camDist;
+  const pd = () => { const [a, b] = [...P.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+  C.onpointerdown = e => { C.setPointerCapture(e.pointerId); P.set(e.pointerId, [e.clientX, e.clientY]); if (P.size === 2) { pinch0 = pd(); dist0 = camDist; drag = null; } else drag = [e.clientX, e.clientY]; };
+  C.onpointermove = e => {
+    if (!P.has(e.pointerId)) return; P.set(e.pointerId, [e.clientX, e.clientY]);
+    if (P.size >= 2) { if (pinch0 > 0) camDist = Math.max(1.5, Math.min(80, dist0 * pinch0 / Math.max(10, pd()))); return; }
+    if (!drag) return; yaw -= (e.clientX - drag[0]) * 0.005; pitch = Math.max(-1.3, Math.min(1.2, pitch - (e.clientY - drag[1]) * 0.004)); drag = [e.clientX, e.clientY];
+  };
+  C.onpointerup = C.onpointercancel = e => { P.delete(e.pointerId); drag = null; pinch0 = 0; };
+  C.addEventListener('wheel', e => { e.preventDefault(); camDist = Math.max(1.5, Math.min(80, camDist * Math.exp(e.deltaY * 0.0015))); }, {passive: false});
   addEventListener('keydown', e => { if (!root.hidden) { keys.add(e.code); if (e.code === 'Space') e.preventDefault(); } });
   addEventListener('keyup', e => keys.delete(e.code));
   addEventListener('resize', onResize);
@@ -1131,13 +1145,13 @@ function stats() { const s = {tiles: tiles.size, queue: queue.length, objs: {}, 
 // ---------- per frame ----------
 const fwd = new THREE.Vector3(), right = new THREE.Vector3();
 function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000 || 0.016); last = now;
+  const dt = Math.min(0.25, (now - last) / 1000 || 0.016); last = now;
   // input: keyboard, joystick, XR controllers
   let mx = joy.x, mz = joy.y, up = vert, xrYaw = null;
   if (keys.has('KeyW') || keys.has('ArrowUp')) mz -= 1; if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1; if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
   if (keys.has('Space')) up = 1; if (keys.has('KeyC')) up = -1;
-  const fast = run || keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const boost = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 2.5 : 1;
   const xr = renderer.xr.isPresenting;
   if (xr) {
     const s = renderer.xr.getSession();
@@ -1149,7 +1163,7 @@ function frame(now) {
   const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
   const heading = xrYaw ?? yaw;
   fwd.set(-Math.sin(heading), 0, -Math.cos(heading)); right.set(Math.cos(heading), 0, -Math.sin(heading));
-  const g = groundAt(pos.x, pos.z), inWater = tide - g > 1.2, sp = inWater ? (fast ? 2.2 : 1.0) : (fast ? 5 : 1.4);
+  const g = groundAt(pos.x, pos.z), inWater = tide - g > 1.2, sp = kmh / 3.6 * boost * (inWater ? 0.6 : 1); // m/s; swimming at 60 %
   pos.addScaledVector(fwd, -mz * sp * dt).addScaledVector(right, mx * sp * dt);
   const g2 = groundAt(pos.x, pos.z);
   if (tide - g2 > 1.2) { // in water: swim, free up and down between the seabed and the surface
@@ -1160,7 +1174,7 @@ function frame(now) {
   if (Math.hypot(pos.x, pos.z) > RECENTER && !busy) { rebuildAll(); return; }
   update(false); step();
   // avatar & camera
-  const moving = ml > 0.05; walkPhase += moving ? dt * sp * 4 : 0;
+  const moving = ml > 0.05; walkPhase += moving ? dt * Math.min(14, 3 + sp * 1.6) : 0;
   avatar.position.copy(pos); avatar.rotation.y = heading; const AU = avatar.userData, sw = moving ? Math.sin(walkPhase) * 0.6 : 0;
   AU.legL.rotation.x = sw; AU.legR.rotation.x = -sw; AU.armL.rotation.x = -sw * 0.7; AU.armR.rotation.x = sw * 0.7;
   const swim = tide - g2 > 1.2 && pos.y > g2 + 0.3; avatar.rotation.x = swim && moving ? -1.1 : 0;
@@ -1169,7 +1183,7 @@ function frame(now) {
   if (!xr) {
     if (firstPerson) { cam.position.set(0, 1.6, 0); cam.rotation.set(pitch, yaw, 0, 'YXZ'); }
     else {
-      const d = 4.5, back = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch) * d, 1.7 - Math.sin(pitch) * d, Math.cos(yaw) * Math.cos(pitch) * d);
+      const d = camDist, back = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch) * d, 1.7 - Math.sin(pitch) * d, Math.cos(yaw) * Math.cos(pitch) * d);
       cam.position.copy(back); const cg = groundAt(pos.x + back.x, pos.z + back.z) - pos.y + 0.4; if (cam.position.y < cg) cam.position.y = cg;
       cam.lookAt(dolly.localToWorld(new THREE.Vector3(0, 1.4, 0)));
     }
