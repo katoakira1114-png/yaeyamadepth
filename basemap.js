@@ -11,6 +11,7 @@ const BGL = {
 const BG_AUTO = 'gsi-tiles', BG_SAVED = 'gsi-saved', BG_AUTO_MAX = 3000; // tiles seen while online / tiles the user saved for offline
 const bgMem = new Map(); // key -> {state, bmp, used, fail}
 let bgInflight = 0, bgSeen = 0;
+const bgStat = {ok: 0, fail: 0, err: ''}; // shown in the sheet, to tell what went wrong on a phone
 const bgQueue = [];
 
 // ---------- Web Mercator ----------
@@ -32,12 +33,13 @@ function bgRange(z, gx0, gy0, gx1, gy1) { // tile index range covering a grid re
 
 // ---------- loading (memory -> saved -> network) ----------
 async function bgFetchBlob(url) {
-  if ('caches' in window) { const hit = await caches.match(url, {cacheName: BG_SAVED}) || await caches.match(url, {cacheName: BG_AUTO}); if (hit) return hit.blob(); }
+  if ('caches' in window) try { const hit = await caches.match(url, {cacheName: BG_SAVED}) || await caches.match(url, {cacheName: BG_AUTO}); if (hit) return hit.blob(); } catch (e) { /* no cache: go to the network */ }
   const r = await fetch(url, {mode: 'cors'});
   if (r.status === 404) { const e = new Error('404'); e.missing = true; throw e; }
   if (!r.ok) throw new Error(r.status);
-  if ('caches' in window) { const c = await caches.open(BG_AUTO); await c.put(url, r.clone()); if (++bgSeen % 200 === 0) bgTrim(c); }
-  return r.blob();
+  const blob = await r.blob();
+  if ('caches' in window) try { const c = await caches.open(BG_AUTO); await c.put(url, new Response(blob, {headers: {'Content-Type': blob.type}})); if (++bgSeen % 200 === 0) bgTrim(c); } catch (e) {}
+  return blob;
 }
 async function bgTrim(c) { const k = await c.keys(); for (const r of k.slice(0, Math.max(0, k.length - BG_AUTO_MAX))) await c.delete(r); }
 function bgWant(key, url, prio) {
@@ -53,10 +55,14 @@ function bgPump() {
     const [, key, url] = bgQueue.shift(), t = bgMem.get(key);
     if (!t || t.state !== 'queued') continue;
     bgInflight++; t.state = 'loading';
-    bgFetchBlob(url).then(b => createImageBitmap(b)).then(bmp => { t.bmp = bmp; t.state = 'ok'; requestDraw(); })
-      .catch(e => { if (e && e.missing) t.state = 'none'; else { t.state = 'fail'; t.fail = performance.now(); } })
+    bgFetchBlob(url).then(b => createImageBitmap(b)).catch(e => { if (e && e.missing) throw e; bgStat.err = String(e && e.message || e).slice(0, 80); return bgImg(url); })
+      .then(bmp => { t.bmp = bmp; t.state = 'ok'; bgStat.ok++; requestDraw(); })
+      .catch(e => { if (e && e.missing) t.state = 'none'; else { t.state = 'fail'; t.fail = performance.now(); bgStat.fail++; } })
       .finally(() => { bgInflight--; bgPump(); bgEvict(); });
   }
+}
+function bgImg(url) { // fallback when fetch / the cache is refused (e.g. inside the Android app): a plain image, not saved
+  return new Promise((ok, ng) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => ok(im); im.onerror = () => ng(new Error('img')); im.src = url; });
 }
 function bgEvict() {
   const ok = [...bgMem.entries()].filter(([, t]) => t.state === 'ok');
@@ -168,7 +174,8 @@ async function bgSheetStat() {
   const P = bgPlan();
   $('bgplan').textContent = P ? `表示中の範囲: 約${P.list.length}枚・約${Math.max(1, Math.round(P.mb))}MB` + (P.full ? '（いちばん細かい所まで）' : '（もう少し拡大すると、細かい所まで保存できます）') : '背景を選ぶと、表示中の範囲を保存できます。';
   $('bBgSave').disabled = !P || bgSaving;
-  try { const n = (await (await caches.open(BG_SAVED)).keys()).length; $('bgsaved').textContent = n ? `保存済み ${n} 枚` : ''; } catch (e) {}
+  let n = 0; try { n = (await (await caches.open(BG_SAVED)).keys()).length; } catch (e) {}
+  $('bgsaved').textContent = (n ? `保存済み ${n} 枚。` : '') + `読み込み 成功${bgStat.ok}・失敗${bgStat.fail}` + (bgStat.err ? `（${bgStat.err}）` : '');
 }
 
 // ---------- UI ----------
@@ -183,10 +190,15 @@ function bgApply(mode) {
   document.querySelectorAll('input[name=bgm]').forEach(i => { i.checked = +i.value === mode; });
   localStorage.setItem('bgm', JSON.stringify(BGM));
   bgSheetStat();
+  if (mode && was !== mode && typeof toast === 'function') { // say on screen whether the tiles arrive (to find out what blocks them on a phone)
+    const s0 = {...bgStat};
+    setTimeout(() => { if (BGM.mode !== mode) return; const ok = bgStat.ok - s0.ok, ng = bgStat.fail - s0.fail;
+      toast(`${BGL[mode].name}: 読み込み 成功${ok}・失敗${ng}` + (bgStat.err ? `（${bgStat.err}）` : '') + (ok ? '' : '。画面を少し動かしても出なければ、この表示をスクショで送ってください')); }, 6000);
+  }
 }
 $('bBg').onclick = () => { $('bgs').hidden = false; bgSheetStat(); };
 $('bBgClose').onclick = () => { $('bgs').hidden = true; };
-document.querySelectorAll('input[name=bgm]').forEach(i => { i.onchange = () => bgApply(+i.value); });
+document.querySelectorAll('input[name=bgm]').forEach(i => { i.onchange = () => { try { bgApply(+i.value); } catch (e) { if (typeof toast === 'function') toast('背景の切り替えでエラー: ' + (e && e.message || e)); } }; });
 $('bgop').oninput = () => { BGM.op = $('bgop').value / 100; $('bgopv').textContent = $('bgop').value + '%'; localStorage.setItem('bgm', JSON.stringify(BGM)); requestDraw(); };
 $('bBgSave').onclick = bgSaveArea;
 $('bBgDel').onclick = async () => { await caches.delete(BG_SAVED); await caches.delete(BG_AUTO); $('bgmsg').textContent = '保存した背景を消しました。'; bgSheetStat(); };

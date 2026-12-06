@@ -147,23 +147,59 @@ function paint(T, ivs) {
       if (n < 0) continue;
       const e = D[n];
       if ((d < 0) !== (e < 0)) { if (d === LAND || e === LAND) edge = 9; continue; }
-      if (d < 0) continue;
-      for (let lv = 0; lv < ivs.length; lv++) {
-        const [iv, max] = ivs[lv];
-        if (Math.max(d, e) > max) continue;
-        if (Math.floor(d / iv) !== Math.floor(e / iv)) { edge = Math.max(edge, 3 - lv); break; }
-      }
     }
     if (clear && (d < 0 || edge === 9)) { o[k + 3] = 0; continue; }
     if (edge === 9) { r = 95; gg = 85; b = 65; }
-    else if (edge) {
-      const deep = d > 25, f = [0, .14, .26, .42][edge];
-      if (deep) { r += (255 - r) * f; gg += (255 - gg) * f; b += (255 - b) * f; } else { r *= 1 - f; gg *= 1 - f; b *= 1 - f; }
-    }
     o[k] = r; o[k + 1] = gg; o[k + 2] = b; o[k + 3] = 255;
   }
   g.putImageData(im, 0, 0);
   return c;
+}
+
+// ---------- contours: smooth lines (marching squares with interpolation) instead of the grid cells' staircase ----------
+// Lines in grid metres, one Path2D per (class, shallow/deep); class = index into the tile's ivs (0 = the coarsest interval).
+// The field is lightly smoothed (1-2-1, borders kept so neighbouring tiles meet); land counts as 0 m.
+const MS = [[], [[3, 2]], [[2, 1]], [[3, 1]], [[0, 1]], null, [[0, 2]], [[0, 3]], [[0, 3]], [[0, 2]], null, [[0, 1]], [[3, 1]], [[2, 1]], [[3, 2]], []]; // edges: 0 top, 1 right, 2 bottom, 3 left
+function contours(t) {
+  const {w, h, D} = t.T, ivs = t.ivs, F = new Float32Array(w * h), G = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) F[i] = D[i] < 0 ? 0 : D[i];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; G[i] = x > 0 && x < w - 1 ? (F[i - 1] + 2 * F[i] + F[i + 1]) / 4 : F[i]; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; F[i] = y > 0 && y < h - 1 ? (G[i - w] + 2 * G[i] + G[i + w]) / 4 : G[i]; }
+  let top = 0; for (let i = 0; i < w * h; i++) if (F[i] > top) top = F[i];
+  const levels = [];
+  for (let L = 1; L <= Math.min(top, 2000); L++) { const c = ivs.findIndex(([iv, max]) => L % iv === 0 && L <= max); if (c >= 0) levels.push([L, c]); }
+  const paths = {}, P = k => paths[k] || (paths[k] = new Path2D()), r = t.res, ox = t.gx0 + r / 2, oy = t.gy0 + r / 2;
+  if (!levels.length) return paths;
+  for (let y = 0; y + 1 < h; y++) for (let x = 0; x + 1 < w; x++) {
+    const i = y * w + x, a = F[i], b = F[i + 1], c = F[i + w + 1], d = F[i + w];
+    const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
+    if (hi - lo < 1e-6 || hi < 1) continue;
+    for (const [L, cls] of levels) {
+      if (L <= lo) continue; if (L > hi) break;
+      const code = (a >= L ? 8 : 0) | (b >= L ? 4 : 0) | (c >= L ? 2 : 0) | (d >= L ? 1 : 0);
+      let segs = MS[code];
+      if (!segs) { const hiC = (a + b + c + d) / 4 >= L; segs = code === 5 ? (hiC ? [[0, 3], [2, 1]] : [[0, 1], [3, 2]]) : (hiC ? [[0, 1], [3, 2]] : [[0, 3], [2, 1]]); }
+      const pt = e => e === 0 ? [x + (L - a) / (b - a), y] : e === 1 ? [x + 1, y + (L - b) / (c - b)] : e === 2 ? [x + (L - d) / (c - d), y + 1] : [x, y + (L - a) / (d - a)];
+      const p = P(cls * 2 + (L > 25 ? 1 : 0));
+      for (const [e0, e1] of segs) { const [x0, y0] = pt(e0), [x1, y1] = pt(e1); p.moveTo(ox + x0 * r, oy + y0 * r); p.lineTo(ox + x1 * r, oy + y1 * r); }
+    }
+  }
+  return paths;
+}
+const CSTYLE = [[1.8, .75], [1.4, .55], [1.1, .4], [.9, .3]]; // per class: width (css px), opacity
+function drawContours(list) {
+  ctx.save(); ctx.setTransform(view.s, 0, 0, view.s, VW / 2 - view.cx * view.s, VH / 2 - view.cy * view.s);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const t of list) {
+    if (!t.cont) t.cont = contours(t);
+    for (const k in t.cont) {
+      const cls = k >> 1, deep = k & 1, [wd, op] = CSTYLE[Math.min(cls, 3)];
+      if (cls >= 3 && view.s * t.res < 2.5) continue; // 1 m lines only when zoomed in
+      ctx.strokeStyle = deep ? `rgba(255,255,255,${op})` : `rgba(0,20,40,${op})`;
+      ctx.lineWidth = wd * dpr / view.s; ctx.stroke(t.cont[k]);
+    }
+  }
+  ctx.restore();
 }
 
 // ---------- tiles ----------
@@ -258,11 +294,11 @@ function draw() {
   // with a background map the depth tiles go to a layer of their own: a finer tile replaces the coarser one under it
   // (clear, then draw), and the whole layer is laid over the photo / map at the chosen strength
   const bg = BGM.mode > 0 && typeof drawBasemap === 'function', layered = bg || !!COAST, g = layered ? depthLayer() : ctx;
-  if (bg) drawBasemap(gx0, gy0, gx1, gy1);
+  if (bg) try { drawBasemap(gx0, gy0, gx1, gy1); } catch (e) { bgStat.err = 'draw ' + String(e && e.message || e).slice(0, 60); ctx.setTransform(1, 0, 0, 1, 0, 0); }
   const blit = t => {
     if (t.state !== 'ok') return;
     const [x, y] = g2s(t.gx0, t.gy0), px = t.res * view.s;
-    g.imageSmoothingEnabled = px < 3;
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; // colours blend between cells; the lines are drawn as vectors
     if (layered) { const X = Math.round(x), Y = Math.round(y), R = Math.round(x + t.T.w * px), B = Math.round(y + t.T.h * px); g.clearRect(X, Y, R - X, B - Y); g.drawImage(t.img, X, Y, R - X, B - Y); }
     else g.drawImage(t.img, x, y, t.T.w * px, t.T.h * px);
   };
@@ -279,11 +315,19 @@ function draw() {
   }
   cvis.forEach(blit); hvis.forEach(blit);
   if (bg && BGM.op > 0) { ctx.save(); ctx.globalAlpha = BGM.op; ctx.drawImage(g.canvas, 0, 0); ctx.restore(); }
+  let cList = null;
+  { // contours from the finest tile on show at each place
+    const list = [];
+    if (!useC) { const b = tiles.get('base'); if (b && b.state === 'ok') list.push(b); }
+    for (const t of cvis) { if (t.state !== 'ok') continue; const id = t.url.match(/(\d+_\d+)\.png/)[1], hh = useH && tiles.get('h:' + id); list.push(hh && hh.state === 'ok' ? hh : t); }
+    if (bg || !COAST) drawContours(list); else cList = list;
+  }
   if (!bg && COAST) {
     // grid cells the 10 / 20 m data calls land but the coastline puts in the sea: shallowest colour under the depth layer
     const [ax, ay] = g2s(0, 0), [bx, by] = g2s(META.nx * META.st, META.ny * META.st);
     ctx.fillStyle = 'rgb(196,238,232)'; ctx.fillRect(ax, ay, bx - ax, by - ay);
     ctx.drawImage(g.canvas, 0, 0);
+    drawContours(cList);
     ctx.save(); ctx.setTransform(view.s, 0, 0, view.s, VW / 2 - view.cx * view.s, VH / 2 - view.cy * view.s);
     ctx.fillStyle = 'rgb(228,216,180)'; ctx.fill(COAST);
     ctx.strokeStyle = 'rgb(95,85,65)'; ctx.lineWidth = Math.max(1, 1.2 * dpr) / view.s; ctx.lineJoin = 'round'; ctx.stroke(COAST);
