@@ -31,8 +31,9 @@ const $ = id => document.getElementById(id);
 const tmpC = [0, 0, 0, 0];
 
 // ---------- entry ----------
-export async function open(api, layers, gx, gy) {
-  A = api; L = layers;
+let from2d = false;
+export async function open(api, layers, gx, gy, opt = {}) {
+  A = api; L = layers; from2d = !!opt.from2d;
   if (!root) setup();
   root.hidden = false; A.pause2d(true);
   onResize();
@@ -41,7 +42,8 @@ export async function open(api, layers, gx, gy) {
 function close() {
   if (renderer.xr.isPresenting) renderer.xr.getSession().end();
   running = false; renderer.setAnimationLoop(null);
-  clearAll(); root.hidden = true;
+  clearAll(); root.hidden = true; startGen++;
+  if (from2d) A.pause2d(false);
   dispatchEvent(new Event('walkclosed'));
 }
 
@@ -766,7 +768,7 @@ function farHole() {
 // Ishigaki's houses: reinforced-concrete boxes with flat roofs, a parapet and a water tank on the roof, weathered
 // white walls with dark rain streaks; and in the old villages one-storey houses with red-tiled (赤瓦) hip roofs.
 // Red-ish roofs in the photo → tiled hip roof, the rest → flat concrete roof.
-let BT = null, bStat = null;
+let BT = null, bStat = null, startGen = 0, farPending = false;
 function bldTextures() {
   if (BT) return BT;
   const mk = (w, h, draw) => { const c = cvs(w, h), g = c.getContext('2d'); draw(g); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
@@ -950,7 +952,9 @@ function setup() {
 #wvud button{width:48px;height:44px;font-size:18px}
 #wvbusy{position:absolute;left:50%;top:40%;transform:translateX(-50%);padding:6px 14px;font-size:13px}
 #wvbusy[hidden]{display:none}
-#wvinfo{position:absolute;left:8px;right:8px;top:20%;margin:auto;max-width:520px;padding:12px 14px;font-size:13px;line-height:1.6}
+#wvinfo{position:absolute;left:8px;right:8px;top:calc(var(--st,0px) + 84px);bottom:calc(var(--sb,0px) + 12px);height:max-content;max-height:calc(100% - var(--st,0px) - var(--sb,0px) - 96px);overflow-y:auto;margin:0 auto;max-width:520px;padding:0 14px 12px;font-size:13px;line-height:1.6}
+#wvinfo .hd{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0 6px;background:inherit}
+#wvinfo .hd button{padding:8px 14px;font-size:14px}
 #wvinfo[hidden]{display:none}`;
   document.head.appendChild(css);
   root = document.createElement('div'); root.id = 'wv'; root.hidden = true;
@@ -969,7 +973,7 @@ function setup() {
   <button id="wvhelp">？</button>
 </div>
 <div id="wvbusy" class="card">地形を作っています…</div>
-<div id="wvinfo" class="card" hidden><b>歩いて見る（VR）</b><br>
+<div id="wvinfo" class="card" hidden><div class="hd"><b>歩いて見る（VR）</b><button id="wvok">✕ 閉じて歩く</button></div>
 実測は水深10〜20m間隔・陸の高さ2.5m刻みなので、足元1m間隔の細部は次の手がかりから<b>推定で補って生成</b>しています（計測値ではありません）。<br>
 ・海岸線: OpenStreetMap の海岸線で砂浜・岸の傾斜を作り直し<br>
 ・海底の種類: Allen Coral Atlas（サンゴ・藻／岩／砂／がれき／海草）。水深6mより浅い所は航空写真の色でも判定（明るく滑らか=砂、暗く緑=海草、暗くまだら=礁）して補正<br>
@@ -980,8 +984,7 @@ function setup() {
 ・建物: 形と高さは地図データ、見た目は推定です。航空写真で屋根が赤い平屋は赤瓦の寄棟、ほかはコンクリートの陸屋根（手すり壁・給水タンク付き）にしています<br>
 ・撮影した立体（実測）がある所は、それを優先して表示します。「実測だけ」で補った部分を隠し、「補完を色付き」で補った部分をだいだい色にします。<br>
 ・高さは最低水面が基準。潮位は石垣の平均水面を約1.0mとした目安です。<br>
-操作: PCは W A S D／矢印で移動、ドラッグで向き、Shiftで走る、Space/C で浮く・沈む。スマホは左の丸で移動、画面ドラッグで向き、▲▼で浮く・沈む。VRゴーグルは左スティックで移動、右スティックで向きと上下。<br>
-<button id="wvok" style="margin-top:8px">閉じる</button></div>`;
+操作: PCは W A S D／矢印で移動、ドラッグで向き、Shiftで走る、Space/C で浮く・沈む。スマホは左の丸で移動、画面ドラッグで向き、▲▼で浮く・沈む。VRゴーグルは左スティックで移動、右スティックで向きと上下。</div>`;
   document.body.appendChild(root);
 
   renderer = new THREE.WebGLRenderer({canvas: $('wvc'), antialias: true});
@@ -1033,7 +1036,7 @@ function setup() {
     for (let i = 0; i < w * w; i++) { const d = Z0 - hh[i]; m2.data[i * 4] = sm[i] * 255; m2.data[i * 4 + 1] = d < 0 ? 120 : Math.max(0, 200 - d * 30); m2.data[i * 4 + 2] = f && f[i] ? 255 : 0; m2.data[i * 4 + 3] = 255; }
     g.putImageData(m2, w, 0);
     const S = L.raw().sat; if (S) { const m3 = g.createImageData(w, w); for (let i = 0; i < w * w; i++) { const sx = Math.floor((x0 + (i % w) * sc) / 20), sy = Math.floor((y0 + Math.floor(i / w) * sc) / 20); if (sx < 0 || sy < 0 || sx >= S.w || sy >= S.h) continue; const q = (sy * S.w + sx) * 4; m3.data.set([S.d[q], S.d[q + 1], S.d[q + 2], 255], i * 4); } g.putImageData(m3, 2 * w, 0); }
-    return c.toDataURL(); }, get busy() { return busy || queue.length > 0; }}; // for testing
+    return c.toDataURL(); }, get busy() { return busy || farPending || queue.length > 0; }}; // for testing
 }
 function onResize() { if (!root || root.hidden) return; renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }
 
@@ -1064,20 +1067,25 @@ async function start(gx, gy) {
   busy = true; $('wvbusy').hidden = false; running = false; renderer.setAnimationLoop(null);
   clearAll();
   ox = Math.round(gx / TS) * TS; oy = Math.round(gy / TS) * TS;
-  await Promise.all([ensureData(gx, gy, FAR + 400), loadCoast(), L && L.init(A)]);
+  const gen = ++startGen;
+  // only the ground around the walker first; the far terrain, buildings and piers follow in the background
+  await Promise.all([ensureData(gx, gy, 2 * TS * RING + 200), loadCoast(), L && L.init(A)]);
+  if (gen !== startGen) return;
   for (const k of ['lo', 'hi']) if (photo[k]) photo[k].tex.dispose();
   photo.lo = L && L.photoWindow ? L.photoWindow('lo', ox, oy) : null; photo.hi = L && L.photoWindow ? L.photoWindow('hi', ox, oy) : null;
   await Promise.all([photo.lo && photo.lo.ready, photo.hi && photo.hi.ready]);
   setPhotoUniforms();
   await Promise.all([loadTextures(), loadCaptured()]);
-  buildFar(); buildExtras(); buildCaptured(); geos(); applySrc();
+  if (gen !== startGen) return;
+  buildCaptured(); geos(); applySrc();
   pos.set(gx - ox, 0, gy - oy);
   // start on land near the shore if the spot is deep water, so the first view is of the island
   pos.y = groundAt(pos.x, pos.z);
   update(true);
-  while (queue.length) { step(); }
+  while (queue.some(q => q.r <= 1)) step(); // the 3×3 tiles under the walker now, the outer ring while walking
   pos.y = Math.max(groundAt(pos.x, pos.z), pos.y);
-  busy = false; $('wvbusy').hidden = true;
+  busy = false; $('wvbusy').hidden = true; farPending = true;
+  ensureData(gx, gy, FAR + 400).then(() => { if (gen !== startGen) return; buildFar(); buildExtras(); applySrc(); farPending = false; });
   if (!localStorage.getItem('wvinfo')) $('wvinfo').hidden = false;
   running = true; last = performance.now(); renderer.setAnimationLoop(frame);
 }
@@ -1095,8 +1103,8 @@ function update(force) {
   want.sort((a, b) => a[2] - b[2]);
   for (const [ti, tj, r] of want) {
     const T = tiles.get(tileKey(ti, tj));
-    if (!T) queue.push({k: 'tile', ti, tj});
-    if (r <= OBJ_RING && (!T || !T.objs || (r <= GRASS_RING && !T.grass))) queue.push({k: 'obj', ti, tj, grass: r <= GRASS_RING});
+    if (!T) queue.push({k: 'tile', ti, tj, r});
+    if (r <= OBJ_RING && (!T || !T.objs || (r <= GRASS_RING && !T.grass))) queue.push({k: 'obj', ti, tj, grass: r <= GRASS_RING, r});
   }
 }
 let holeDirty = false;
