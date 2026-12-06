@@ -287,7 +287,7 @@ function tapExtra(pt) {
   const w = wpAt(pt), sw = w ? null : sharedAt(pt);
   if (sw) return `<br><b style="color:#7fdcff">共有された地点「${esc(sw.name)}」</b>${sw.note ? `<div class="memo">${esc(sw.note).replace(/\n/g, '<br>')}</div>` : ''}<br><button id="bTapSaveSh" style="margin-top:6px;padding:5px 12px">自分の地点に保存</button>`;
   return w ? `<br><b style="color:#ff8cc6">登録地点「${esc(w.name)}」</b>（${new Date(w.t).toLocaleString('ja-JP')}）${w.note ? `<div class="memo">${esc(w.note).replace(/\n/g, '<br>')}</div>` : ''}<br><button id="bTapEdit" data-id="${w.id}" style="margin-top:6px;padding:5px 12px">詳細・メモ</button> <button id="bTapShare" data-id="${w.id}" style="margin-top:6px;padding:5px 12px">LINEなどで共有</button>`
-    : `<br><button id="bTapReg" style="margin-top:6px;padding:5px 12px">ここを地点登録</button>`;
+    : `<br><button id="bTapReg" style="margin-top:6px;padding:5px 12px">ここを地点登録</button> <button id="bTapWalk" style="margin-top:6px;padding:5px 12px">🚶 ここをVRで歩く</button>`;
 }
 function tapWire() {
   const b = $('bTapReg');
@@ -296,6 +296,8 @@ function tapWire() {
   if (e) e.onclick = () => openWpEdit(wpts.find(w => w.id === e.dataset.id));
   const sh = $('bTapShare');
   if (sh) sh.onclick = () => { const w = wpts.find(x => x.id === sh.dataset.id); if (w) sharePoints([w]); };
+  const wk = $('bTapWalk');
+  if (wk) wk.onclick = () => walkAt(tapPt[0], tapPt[1]);
   const ss = $('bTapSaveSh');
   if (ss) ss.onclick = async () => { const w = sharedAt(tapPt); if (w) { await saveShared(w); showTap(); } };
 }
@@ -600,6 +602,11 @@ $('bUpd').onclick = async () => {
 
 // ---------- 3D ----------
 let v3 = null;
+// walk / VR mode straight from the flat map (no 3D view first): starts at the tapped point
+async function walkAt(gx, gy) {
+  try { const [W, L] = await Promise.all([import('./walkvr.js'), import('./layers3d.js')]); await W.open(API3, L, gx, gy, {from2d: true}); }
+  catch (e) { toast('歩くモードを開けませんでした（' + e.message + '）'); }
+}
 $('b3d').onclick = async () => {
   try { v3 = v3 || await import('./view3d.js'); v3.open(API3); }
   catch (e) { toast('立体表示を開けませんでした（' + e.message + '）'); }
