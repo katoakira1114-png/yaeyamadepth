@@ -27,6 +27,7 @@ yaeyamadepth/
 ├── view3d.js                   # Three.js による海底6km圏 3D地形ビューア
 ├── layers3d.js                 # 石垣島拡張3Dレイヤ（陸上衛星色、10m以浅海底色、建物、港湾航空写真、`data/v3/*`）
 ├── extras.js                   # 航跡記録・地点登録（音声入力）・写真位置紐付け・GPXエクスポート
+├── basemap.js                  # 2D地図の背景（地理院タイルの航空写真・標準地図をUTM格子に合わせて描く、見た所と「この範囲を保存」を端末に保存）
 ├── walk3d.js                   # 「撮影3D」ビューア（Gaussian splat + GLB、GitHub Pages / data/cap から読込）
 ├── capture.js                  # 動画＋スマホセンサー（ジャイロ/加速度/磁気/GPS）同時記録モジュール
 ├── native.js                   # Capacitor Android 固有機能（バックグラウンド航跡・共有・戻るボタン）
