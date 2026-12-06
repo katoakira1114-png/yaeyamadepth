@@ -1,5 +1,5 @@
 {
-"build": 1796555522,
+"build": 1796556009,
 "files": {
 "app.js": "b9d67648713c479832cf49cbbf237e7e93471025",
 "apple-touch-icon.png": "3af0f93b82791d4b7222f49bccd115256cfb53ee",
@@ -259,7 +259,7 @@
 "data/v3/drape.webp.enc": "37da555c9e03095b5e945e538a5e127f0536742f",
 "data/v3/estuary.json.enc": "17b54faf86003ef308762c45ebea40e2e01d2cf2",
 "data/v3/furn.json.enc": "4407d373fc02822038ec653b7c11c7cb6915f48e",
-"data/v3/gen/README.md": "b018ac748f98140334fecffb97fd18e5d2002243",
+"data/v3/gen/README.md": "bea2918eaba374946c8703f1701ede54217c8237",
 "data/v3/gen/asphalt.webp": "e273d9bf39ab5526307e4e40acf1fc14314b2172",
 "data/v3/gen/beach.webp": "3d9c52e350ffb3848ec993716d31a602232726b7",
 "data/v3/gen/concrete_road.webp": "aed2cde9d0c6d4c79d659fbb33f2a0ce2d542024",
@@ -452,7 +452,7 @@
 "icon-192.png": "7f4cb0c9c3c924387fa2db3f04b3d0611a5925c9",
 "icon-512.png": "0859138fc55fad135e6be478c2ae53dc13b825b8",
 "index.html": "35abe2067f44d4f0f2f9dc1c1724fbedf5dce629",
-"layers3d.js": "fa2a146278abdaea5f2a2e522a32449fe023f1f2",
+"layers3d.js": "59ed5ac22cd2fe425f15b4f085789e4cda1acd2a",
 "lib/OrbitControls.js": "8d70e388a0dd5a676de948878a816c41e8e20166",
 "lib/three-LICENSE.txt": "e64e644435ab71c7a646b90d47843001ed4eecc3",
 "lib/three.module.min.js": "512c8b83df15a015a5ed8fcf7e580be4b46ce4ee",
@@ -460,6 +460,6 @@
 "native.js": "07acf6f6ae484cb6fc6c77c8a521c7513cfe3b46",
 "view3d.js": "cb4fd5710b46692d99af66fe2bee0cf153c953f7",
 "walk3d.js": "24f823e1062ab58c4074e61d460d11d6bb3f7238",
-"walkvr.js": "01d9b080ae49b9c1665deffd31bd66410909177f"
+"walkvr.js": "c326c643a61ac8160e734643563ae672d159f5f9"
 }
 }

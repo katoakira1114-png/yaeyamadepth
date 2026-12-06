@@ -7,4 +7,4 @@
   (to_antigravity/T001.md・T002.md、from_antigravity/T001/report.md・T002/report.md)
 - 継ぎ目処理は Antigravity 側（Pillow）、PNG→WebP（品質82）はこちらで変換
 
-海底: sand, reef, rubble, rock, seagrass, mud / 海岸・陸: beach, grass / 道路: asphalt, concrete_road / 未使用（陸の種類分けで使う予定）: coral_gravel, field_soil
+海底: sand, reef, rubble, rock, seagrass, mud / 海岸・陸: beach, grass / 道路・陸の地面: asphalt, concrete_road, coral_gravel, field_soil

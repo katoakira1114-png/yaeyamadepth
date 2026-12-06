@@ -24,7 +24,7 @@ const SEA_COL = [[150, 120, 92], [118, 108, 98], [226, 214, 176], [196, 178, 146
 let A = null, L = null, root = null, renderer, scene, cam, dolly, avatar, water, sky, sun, hemi;
 let ox = 0, oy = 0;        // scene origin in grid metres (scene x = gx - ox, z = gy - oy)
 let pos = new THREE.Vector3(), yaw = 0, pitch = -0.1, firstPerson = false, run = false, tide = Z0, imgFix = true;
-let capInfo = null, capMesh = null, src = 0, intertidal = true, farSurf = []; // src: 0 all, 1 measured only, 2 generated tinted
+let capInfo = null, capMesh = null, src = 0, intertidal = true, farSurf = [], bldG = null; // src: 0 all, 1 measured only, 2 generated tinted
 let tiles = new Map(), queue = [], far = null, extras = null, coast = null, photo = {lo: null, hi: null}, phMat = [];
 let running = false, last = 0, walkPhase = 0, joy = {x: 0, y: 0}, keys = new Set(), vert = 0, hudT = 0, busy = false;
 const $ = id => document.getElementById(id);
@@ -394,6 +394,27 @@ float lineAt(float d, float w) { float aa = fwidth(d) + 0.002; return 1.0 - smoo
   return (rMat = m);
 }
 
+// ---------- land cover from the aerial photo colour (1 m pixels of the tile window) ----------
+// green → grass / vegetation, red-brown → bare field soil (Ishigaki's red マージ soils), grey and unsaturated → paved
+// (dark: asphalt, light: concrete), very bright and pale → white coral gravel / sand. Softened with a 5 m box.
+// The photo colour itself stays the ground colour; the class only picks the texture tile and how rough the ground is.
+function landCover(ph) {
+  if (!ph) return null;
+  const n = WW * WW, W = new Float32Array(n * 5);
+  for (let i = 0; i < n; i++) {
+    let c = 0;
+    if (ph[i * 4 + 3] > 128) {
+      const r = ph[i * 4], g = ph[i * 4 + 1], b = ph[i * 4 + 2], lum = (r + g + b) / 3, sat = Math.max(r, g, b) - Math.min(r, g, b);
+      if (lum > 185 && sat < 40) c = 4;
+      else if (sat < 16 && lum > 70) c = lum < 115 ? 2 : 3;
+      else if (r > g + 6 && r > b + 25) c = 1;
+    }
+    W[c * n + i] = 1;
+  }
+  for (let c = 0; c < 5; c++) boxBlur(W.subarray(c * n, c * n + n), WW, 2);
+  return W;
+}
+
 // ---------- one near tile ----------
 function tileKey(ti, tj) { return ti + ',' + tj; }
 function buildTile(ti, tj) {
@@ -421,8 +442,8 @@ function buildTile(ti, tj) {
   const pc = imgFix ? photoClasses(ph0, hb, photoModel(gx0, gy0)) : null;
   const W = blurClasses(aca, pc, 3);
   const wf = intertidal && whiteFlags(ph0, WW, x0, y0, 1), surf = wf ? surfGate(wf, WW, i => hb[i], aca, 6, 3, sd) : null;
-  const segs = roadSegs(gx0, gy0), RD = roadDist(segs, gx0, gy0);
-  const n = N1 * N1, P = new Float32Array(n * 3), C = new Float32Array(n * 3), MW = new Float32Array(n * 8), H = new Float32Array(n), HW = new Float32Array(n), K = new Uint8Array(n), WG = new Float32Array(n * NC);
+  const segs = roadSegs(gx0, gy0), RD = roadDist(segs, gx0, gy0), lcw = landCover(ph0);
+  const n = N1 * N1, P = new Float32Array(n * 3), C = new Float32Array(n * 3), MW = new Float32Array(n * MS), H = new Float32Array(n), HW = new Float32Array(n), K = new Uint8Array(n), WG = new Float32Array(n * NC);
   for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
     const v = j * N1 + i, gx = gx0 + i, gy = gy0 + j, x = MG + i, y = MG + j, wi = Math.min(WW - 1, y) * WW + Math.min(WW - 1, x);
     let h = hb[wi], r, g, b;
@@ -430,13 +451,15 @@ function buildTile(ti, tj) {
     const wet = wetAt(gx, gy);
     if (onLand || wet === 1) {
       // land: soft generated bumps; beach strip: sand; mangrove: low mud flat near the tide
-      const rf = Math.min(1, Math.max(0, RD[v] / 2.5)); // roads (and their shoulders) are smooth
+      // roads (and their shoulders) and paved ground are smooth, fields a little rough, the rest gently uneven
+      const pv = lcw ? lcw[2 * WW * WW + wi] + lcw[3 * WW * WW + wi] : 0, rf = Math.min(1, Math.max(0, RD[v] / 2.5)) * (1 - 0.9 * pv) * (lcw ? 1 - 0.5 * lcw[WW * WW + wi] : 1);
       h += (fbm(gx / 9, gy / 9, 3) * (0.35 - 0.2 * sandy[wi]) + fbm(gx / 1.3, gy / 1.3, 2) * 0.04) * rf;
       const lc = L && L.landColor(gx, gy) || [150, 140, 100], k = 0.9 + fbm(gx / 3, gy / 3, 2) * 0.12;
       [r, g, b] = lc.map(c => c * k);
       let tb = 0; if (sandy[wi] > 0.05 && sd && sd[wi] < 35) { tb = (1 - sd[wi] / 35) * sandy[wi]; r += (236 - r) * tb; g += (224 - g) * tb; b += (188 - b) * tb; }
-      MW[v * 8 + 6] = tb; MW[v * 8 + 7] = 1 - tb;
-      if (wet === 1) { h = Math.min(Math.max(h, Z0 - 0.4), Z0 + 0.9) + fbm(gx / 2, gy / 2, 2) * 0.1; r = 92; g = 80; b = 60; MW[v * 8 + 5] = 1; MW[v * 8 + 6] = MW[v * 8 + 7] = 0; }
+      MW[v * MS + 6] = tb;
+      if (lcw) { for (let c = 0; c < 5; c++) MW[v * MS + LC_SLOT[c]] = lcw[c * WW * WW + wi] * (1 - tb); } else MW[v * MS + 7] = 1 - tb;
+      if (wet === 1) { h = Math.min(Math.max(h, Z0 - 0.4), Z0 + 0.9) + fbm(gx / 2, gy / 2, 2) * 0.1; r = 92; g = 80; b = 60; MW.fill(0, v * MS, v * MS + MS); MW[v * MS + 5] = 1; }
       K[v] = wet === 1 ? 8 : RD[v] < 0.3 ? 10 : 7;
     } else {
       let dsum = 0, cr0 = 0, cg0 = 0, cb0 = 0, best = 6, bw = 0;
@@ -447,7 +470,7 @@ function buildTile(ti, tj) {
       const k = 0.88 + fbm(gx / 2.5, gy / 2.5, 2) * 0.14 + (best === 0 ? (vnoise(gx * 1.3, gy * 1.3) - 0.5) * 0.25 : 0);
       r = cr0 * k; g = cg0 * k; b = cb0 * k; K[v] = best;
       if (surf && surf[wi] > 0.02) { h = surfH(h, surf[wi], gx, gy); if (surf[wi] > 0.3) K[v] = 11; }
-      const o = wi * NC; MW[v * 8] = W[o + 2] + W[o + 5] + W[o + 6] * 0.5; MW[v * 8 + 1] = W[o]; MW[v * 8 + 2] = W[o + 3]; MW[v * 8 + 3] = W[o + 1] + W[o + 6] * 0.5; MW[v * 8 + 4] = W[o + 4];
+      const o = wi * NC; MW[v * MS] = W[o + 2] + W[o + 5] + W[o + 6] * 0.5; MW[v * MS + 1] = W[o]; MW[v * MS + 2] = W[o + 3]; MW[v * MS + 3] = W[o + 1] + W[o + 6] * 0.5; MW[v * MS + 4] = W[o + 4];
     }
     if (capInfo && capInfo.cells.size) { let lo = Infinity; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const c = capInfo.cells.get((gx + a) + ',' + (gy + b)); if (c !== undefined && c < lo) lo = c; } if (lo < Infinity) { h = Math.min(h, lo - 0.25); K[v] = 9; HW[v] = lo + 0.03; } }
     H[v] = h; if (K[v] !== 9) HW[v] = h; P[v * 3] = gx - ox; P[v * 3 + 1] = h; P[v * 3 + 2] = gy - oy;
@@ -457,11 +480,11 @@ function buildTile(ti, tj) {
   const idx = [];
   for (let j = 0; j < TS; j++) for (let i = 0; i < TS; i++) { const a = j * N1 + i, b2 = a + 1, c = a + N1, d = c + 1; idx.push(a, c, b2, b2, c, d); }
   const edge = []; for (let i = 0; i < N1; i++) edge.push(i); for (let j = 1; j < N1; j++) edge.push(j * N1 + TS); for (let i = TS - 1; i >= 0; i--) edge.push(TS * N1 + i); for (let j = TS - 1; j > 0; j--) edge.push(j * N1);
-  const P2 = new Float32Array((n + edge.length) * 3), C2 = new Float32Array((n + edge.length) * 3), M2 = new Float32Array((n + edge.length) * 8); P2.set(P); C2.set(C); M2.set(MW);
-  edge.forEach((v, k) => { P2[(n + k) * 3] = P[v * 3]; P2[(n + k) * 3 + 1] = P[v * 3 + 1] - 1.5; P2[(n + k) * 3 + 2] = P[v * 3 + 2]; C2.set(C.subarray(v * 3, v * 3 + 3), (n + k) * 3); M2.set(MW.subarray(v * 8, v * 8 + 8), (n + k) * 8); });
+  const P2 = new Float32Array((n + edge.length) * 3), C2 = new Float32Array((n + edge.length) * 3), M2 = new Float32Array((n + edge.length) * MS); P2.set(P); C2.set(C); M2.set(MW);
+  edge.forEach((v, k) => { P2[(n + k) * 3] = P[v * 3]; P2[(n + k) * 3 + 1] = P[v * 3 + 1] - 1.5; P2[(n + k) * 3 + 2] = P[v * 3 + 2]; C2.set(C.subarray(v * 3, v * 3 + 3), (n + k) * 3); M2.set(MW.subarray(v * MS, v * MS + MS), (n + k) * MS); });
   for (let k = 0; k < edge.length; k++) { const a = edge[k], b2 = edge[(k + 1) % edge.length], c = n + k, d = n + (k + 1) % edge.length; idx.push(a, b2, c, b2, d, c); }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(P2, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C2, 3)); const IB = new THREE.InterleavedBuffer(M2, 8); geo.setAttribute('aW0', new THREE.InterleavedBufferAttribute(IB, 4, 0)); geo.setAttribute('aW1', new THREE.InterleavedBufferAttribute(IB, 4, 4));
+  geo.setAttribute('position', new THREE.BufferAttribute(P2, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C2, 3)); const IB = new THREE.InterleavedBuffer(M2, MS); geo.setAttribute('aW0', new THREE.InterleavedBufferAttribute(IB, 4, 0)); geo.setAttribute('aW1', new THREE.InterleavedBufferAttribute(IB, 4, 4)); geo.setAttribute('aW2', new THREE.InterleavedBufferAttribute(IB, 4, 8));
   geo.setIndex(idx); geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, groundMat());
   const road = segs.length ? buildRoads(segs, gx0, gy0, H) : null;
@@ -474,7 +497,9 @@ const srgb = c => { c = Math.max(0, Math.min(255, c)) / 255; return c <= 0.04045
 // ground material: vertex colours, with the aerial photo mixed in where there is one (fading with depth),
 // generated texture tiles per seabed class (data/v3/gen/*.png, optional) and the "generated" tint for the near tiles.
 // Two materials share the uniforms: near tiles (1 m, generated detail, define GEN) and the far terrain (measured only).
-const TEX = ['sand', 'reef', 'rubble', 'rock', 'seagrass', 'mud', 'beach', 'grass'];
+const TEX = ['sand', 'reef', 'rubble', 'rock', 'seagrass', 'mud', 'beach', 'grass', 'field_soil', 'asphalt', 'concrete_road', 'coral_gravel'];
+const MS = 12; // per-vertex texture weights (one per TEX entry)
+const LC_SLOT = [7, 8, 9, 10, 11]; // land cover → TEX slot: grass, soil, asphalt, concrete, gravel
 let gMat = null, fMat = null;
 const U = {uPhL: {value: null}, uPhH: {value: null}, uEL: {value: 1}, uEH: {value: 1}, uTide: {value: tide}, uMix: {value: 0.75}, uT: {value: 0}, uTint: {value: 0}, uRip: {value: 1}};
 TEX.forEach((_, i) => { U['uX' + i] = {value: null}; U['uA' + i] = {value: new THREE.Vector3(1, 1, 1)}; });
@@ -484,8 +509,8 @@ function makeGround(gen) {
   m.userData.U = U;
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, U);
-    sh.vertexShader = 'attribute vec4 aW0, aW1;\nvarying vec4 vW0, vW1;\nvarying vec3 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz; vW0 = aW0; vW1 = aW1;');
-    sh.fragmentShader = `varying vec3 vW;\nvarying vec4 vW0, vW1;\nuniform sampler2D uPhL, uPhH;\nuniform float uEL, uEH, uTide, uMix, uT, uTint, uRip;
+    sh.vertexShader = 'attribute vec4 aW0, aW1, aW2;\nvarying vec4 vW0, vW1, vW2;\nvarying vec3 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz; vW0 = aW0; vW1 = aW1; vW2 = aW2;');
+    sh.fragmentShader = `varying vec3 vW;\nvarying vec4 vW0, vW1, vW2;\nuniform sampler2D uPhL, uPhH;\nuniform float uEL, uEH, uTide, uMix, uT, uTint, uRip;
 ${TEX.map((_, i) => `uniform sampler2D uX${i}; uniform vec3 uA${i};`).join('\n')}
 float caus(vec2 p, float t) { vec2 q = p + vec2(sin(p.y * 1.3 + t), cos(p.x * 1.1 - t * 0.8)); float v = sin(q.x * 2.1) + sin(q.y * 2.3) + sin((q.x + q.y) * 1.7 + t); return pow(max(0.0, 1.0 - abs(v) * 0.6), 3.0); }
 ` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
@@ -506,7 +531,7 @@ float caus(vec2 p, float t) { vec2 q = p + vec2(sin(p.y * 1.3 + t), cos(p.x * 1.
       vec2 tu = vW.xz / 4.0, tu2 = mat2(0.8, -0.6, 0.6, 0.8) * vW.xz / 5.3 + 0.37;
       float bl = smoothstep(0.3, 0.7, 0.5 + 0.5 * sin(vW.x * 0.071 + sin(vW.z * 0.053) * 2.0) * sin(vW.z * 0.083 + sin(vW.x * 0.047) * 2.0) * 1.6);
       vec3 det = vec3(0.0); float ws = 0.0;
-      ${TEX.map((_, i) => `{ float w = ${i < 4 ? 'vW0' : 'vW1'}.${'xyzw'[i % 4]}; if (w > 0.01) { det += w * mix(texture2D(uX${i}, tu).rgb, texture2D(uX${i}, tu2).rgb, bl) / uA${i}; ws += w; } }`).join('\n      ')}
+      ${TEX.map((_, i) => `{ float w = ${['vW0', 'vW1', 'vW2'][i >> 2]}.${'xyzw'[i % 4]}; if (w > 0.01) { det += w * mix(texture2D(uX${i}, tu).rgb, texture2D(uX${i}, tu2).rgb, bl) / uA${i}; ws += w; } }`).join('\n      ')}
       diffuseColor.rgb *= det + (1.0 - min(ws, 1.0));
       float rp = dot(vW.xz, vec2(0.83, 0.55)) * 7.2 + sin(vW.x * 0.31 + vW.z * 0.17) * 2.0 + sin(vW.z * 0.9 - vW.x * 0.2) * 0.8;
       diffuseColor.rgb *= 1.0 + 0.13 * sin(rp) * vW0.x * uRip;
@@ -722,7 +747,7 @@ function buildFar() {
     farSurf = []; for (let k = 0; k < n * n; k++) if (s[k] > 0.3) farSurf.push([bx + (k % n) * FST, by + Math.floor(k / n) * FST]);
     for (let k = 0; k < n * n; k++) if (s[k] > 0.02) P[k * 3 + 1] = surfH(P[k * 3 + 1] + 0.25, s[k], bx + (k % n) * FST, by + Math.floor(k / n) * FST) - 0.25;
   }
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C, 3)); const IB = new THREE.InterleavedBuffer(new Float32Array(n * n * 8), 8); geo.setAttribute('aW0', new THREE.InterleavedBufferAttribute(IB, 4, 0)); geo.setAttribute('aW1', new THREE.InterleavedBufferAttribute(IB, 4, 4));
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C, 3)); const IB = new THREE.InterleavedBuffer(new Float32Array(n * n * MS), MS); geo.setAttribute('aW0', new THREE.InterleavedBufferAttribute(IB, 4, 0)); geo.setAttribute('aW1', new THREE.InterleavedBufferAttribute(IB, 4, 4)); geo.setAttribute('aW2', new THREE.InterleavedBufferAttribute(IB, 4, 8));
   geo.userData = {n, bx, by};
   far = new THREE.Mesh(geo, farMat()); scene.add(far); farHole();
 }
@@ -737,14 +762,99 @@ function farHole() {
   far.geometry.setIndex(idx); far.geometry.computeVertexNormals();
 }
 
+// ---------- buildings in the local style (footprints and heights from the map layer; the style is generated) ----------
+// Ishigaki's houses: reinforced-concrete boxes with flat roofs, a parapet and a water tank on the roof, weathered
+// white walls with dark rain streaks; and in the old villages one-storey houses with red-tiled (赤瓦) hip roofs.
+// Red-ish roofs in the photo → tiled hip roof, the rest → flat concrete roof.
+let BT = null, bStat = null;
+function bldTextures() {
+  if (BT) return BT;
+  const mk = (w, h, draw) => { const c = cvs(w, h), g = c.getContext('2d'); draw(g); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
+  // one window bay (3.2 m wide, one storey): aluminium sash window, some with a grille, rain streaks under the sill
+  const wall = k => mk(128, 128, g => {
+    g.fillStyle = '#e9e6dc'; g.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 900; i++) { const v = 200 + Math.random() * 40 | 0; g.fillStyle = `rgba(${v},${v - 4},${v - 12},0.25)`; g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
+    if (k < 3) { g.fillStyle = '#6f7a80'; g.fillRect(30, 34, 68, 50); g.fillStyle = '#a8b8c2'; g.fillRect(33, 37, 30, 44); g.fillStyle = '#8fa2ae'; g.fillRect(65, 37, 30, 44); g.fillStyle = '#c8c8c4'; g.fillRect(63, 34, 2, 50); }
+    if (k === 1) { g.strokeStyle = '#ddddda'; g.lineWidth = 2; for (let x = 36; x < 98; x += 8) { g.beginPath(); g.moveTo(x, 32); g.lineTo(x, 86); g.stroke(); } }
+    if (k === 2) { g.fillStyle = '#d9d6cc'; g.fillRect(14, 100, 100, 6); } // balcony edge
+    g.fillStyle = '#b9b5aa'; g.fillRect(26, 86, 76, 4);
+    const gr = g.createLinearGradient(0, 90, 0, 128); gr.addColorStop(0, 'rgba(60,62,58,0.35)'); gr.addColorStop(1, 'rgba(60,62,58,0)');
+    g.fillStyle = gr; for (const x of [30, 52, 80, 94]) g.fillRect(x, 90, 3 + Math.random() * 4, 30 + Math.random() * 8);
+    g.fillStyle = 'rgba(70,70,66,0.25)'; g.fillRect(0, 0, 128, 3); // slab joint
+  });
+  const roofTile = mk(128, 128, g => { // 赤瓦: rows of round tiles with white lime mortar ridges
+    g.fillStyle = '#b5532f'; g.fillRect(0, 0, 128, 128);
+    for (let x = 0; x < 128; x += 16) { const gr = g.createLinearGradient(x, 0, x + 16, 0); gr.addColorStop(0, '#8e3b22'); gr.addColorStop(0.5, '#c8653a'); gr.addColorStop(1, '#8e3b22'); g.fillStyle = gr; g.fillRect(x, 0, 12, 128); g.fillStyle = '#e8e2d6'; g.fillRect(x + 12, 0, 4, 128); }
+    for (let y = 0; y < 128; y += 21) { g.fillStyle = 'rgba(70,30,20,0.25)'; g.fillRect(0, y, 128, 2); }
+    for (let i = 0; i < 400; i++) { g.fillStyle = `rgba(40,30,25,${Math.random() * 0.12})`; g.fillRect(Math.random() * 128, Math.random() * 128, 3, 3); }
+  });
+  const roofFlat = mk(64, 64, g => { g.fillStyle = '#b8b5ad'; g.fillRect(0, 0, 64, 64); for (let i = 0; i < 500; i++) { const v = 150 + Math.random() * 60 | 0; g.fillStyle = `rgba(${v},${v},${v - 6},0.3)`; g.fillRect(Math.random() * 64, Math.random() * 64, 3, 3); } g.fillStyle = 'rgba(80,80,76,0.3)'; g.fillRect(0, 31, 64, 1); g.fillRect(31, 0, 1, 64); });
+  BT = {walls: [wall(0), wall(1), wall(2), wall(3)], roofTile, roofFlat};
+  return BT;
+}
+function walkBuildings(R) {
+  const raw = L && L.raw && L.raw(), bld = raw && raw.bld; if (!bld) return null;
+  const T = bldTextures(), GX = raw.GX0, GY = raw.GY0; bStat = {red: 0, flat: 0, redAt: []};
+  const S = [0, 1, 2, 3].map(() => ({p: [], u: [], c: []})), RT = {p: [], u: [], c: []}, RF = {p: [], u: [], c: []}, tanks = [];
+  const quad = (D, a, b, c, d, ua, ub, uc, ud, col) => { D.p.push(...a, ...b, ...c, ...a, ...c, ...d); D.u.push(...ua, ...ub, ...uc, ...ua, ...uc, ...ud); for (let q = 0; q < 6; q++) D.c.push(...col); };
+  for (let n = 0; n < bld.length; n++) {
+    const b = bld[n], gx = GX + b[0] / 10, gy = GY + b[1] / 10;
+    if (Math.abs(gx - ox) > R || Math.abs(gy - oy) > R) continue;
+    const d = b[2], v = [[gx, gy]]; for (let i = 0; i < d.length; i += 2) v.push([gx + d[i] / 10, gy + d[i + 1] / 10]);
+    if (v.length < 3) continue;
+    let cx = 0, cy = 0; for (const p of v) { cx += p[0]; cy += p[1]; } cx /= v.length; cy /= v.length;
+    if (capFoot(cx, cy)) continue; // the filmed 3D is there
+    const s = A.sampleSync(cx, cy); if (!s || s.d !== A.LAND) continue; // piers and quays stay with the map layer
+    const base = baseH(cx, cy), hgt = Math.max(2.8, b[3] / 10), rgb = b[5], r = rgb >> 16 & 255, g = rgb >> 8 & 255, bl = rgb & 255;
+    let minD = Infinity; for (let i = 0; i < v.length; i++) { const j = (i + 1) % v.length; minD = Math.min(minD, Math.hypot(v[j][0] - v[i][0], v[j][1] - v[i][1])); }
+    const red = r > g + 25 && r > bl + 35 && hgt < 7, rnd = hash(n, 17), floors = Math.max(1, Math.round((red ? 3 : hgt) / 3.1));
+    const y0 = base - 0.6, y1 = base + (red ? 3 : hgt), k = red ? 3 : Math.floor(rnd * 3), D = S[k];
+    const tint = 0.86 + hash(n, 3) * 0.14, col = [tint, tint * (0.98 + hash(n, 5) * 0.03), tint * (0.94 + hash(n, 7) * 0.05)];
+    // walls (outer ring; footprints are drawn either way round, so the material is double sided)
+    for (let i = 0; i < v.length; i++) {
+      const j = (i + 1) % v.length, L1 = Math.hypot(v[j][0] - v[i][0], v[j][1] - v[i][1]) / 3.2, top = (y1 - base) / 3.1;
+      quad(D, [v[i][0] - ox, y0, v[i][1] - oy], [v[j][0] - ox, y0, v[j][1] - oy], [v[j][0] - ox, y1, v[j][1] - oy], [v[i][0] - ox, y1, v[i][1] - oy], [0, -0.2], [L1, -0.2], [L1, top], [0, top], col);
+    }
+    bStat[red ? 'red' : 'flat']++; if (red && bStat.redAt.length < 4) bStat.redAt.push(A.g2ll(cx, cy).map(x => +x.toFixed(5)));
+    if (red) { // hip roof: eaves ring pushed 0.5 m out, ridge ring drawn toward the centre
+      const rise = Math.min(2.2, 0.3 * minD + 0.8), out = v.map(p => { const dx = p[0] - cx, dy = p[1] - cy, l = Math.hypot(dx, dy) || 1; return [p[0] + dx / l * 0.5, p[1] + dy / l * 0.5]; }), inn = v.map(p => [cx + (p[0] - cx) * 0.3, cy + (p[1] - cy) * 0.3]);
+      const rc = [0.9 + hash(n, 9) * 0.1, 0.85 + hash(n, 9) * 0.1, 0.85];
+      for (let i = 0; i < v.length; i++) { const j = (i + 1) % v.length; quad(RT, [out[i][0] - ox, y1 - 0.15, out[i][1] - oy], [out[j][0] - ox, y1 - 0.15, out[j][1] - oy], [inn[j][0] - ox, y1 + rise, inn[j][1] - oy], [inn[i][0] - ox, y1 + rise, inn[i][1] - oy], [out[i][0] / 2, out[i][1] / 2], [out[j][0] / 2, out[j][1] / 2], [inn[j][0] / 2, inn[j][1] / 2], [inn[i][0] / 2, inn[i][1] / 2], rc); }
+      const tri = THREE.ShapeUtils.triangulateShape(inn.map(p => new THREE.Vector2(p[0], p[1])), []);
+      for (const t of tri) for (const q of t) { RT.p.push(inn[q][0] - ox, y1 + rise, inn[q][1] - oy); RT.u.push(inn[q][0] / 2, inn[q][1] / 2); RT.c.push(...rc); }
+    } else { // flat roof with a 0.8 m parapet, and a water tank on most low buildings
+      const tri = THREE.ShapeUtils.triangulateShape(v.map(p => new THREE.Vector2(p[0], p[1])), []);
+      for (const t of tri) for (const q of t) { RF.p.push(v[q][0] - ox, y1, v[q][1] - oy); RF.u.push(v[q][0] / 6, v[q][1] / 6); RF.c.push(...col); }
+      const inn = v.map(p => { const dx = cx - p[0], dy = cy - p[1], l = Math.hypot(dx, dy) || 1; return [p[0] + dx / l * 0.18, p[1] + dy / l * 0.18]; });
+      for (let i = 0; i < v.length; i++) { const j = (i + 1) % v.length;
+        quad(D, [v[i][0] - ox, y1, v[i][1] - oy], [v[j][0] - ox, y1, v[j][1] - oy], [v[j][0] - ox, y1 + 0.8, v[j][1] - oy], [v[i][0] - ox, y1 + 0.8, v[i][1] - oy], [0, 0.5], [0.1, 0.5], [0.1, 0.55], [0, 0.55], col);
+        quad(D, [inn[i][0] - ox, y1, inn[i][1] - oy], [inn[j][0] - ox, y1, inn[j][1] - oy], [inn[j][0] - ox, y1 + 0.8, inn[j][1] - oy], [inn[i][0] - ox, y1 + 0.8, inn[i][1] - oy], [0, 0.5], [0.1, 0.5], [0.1, 0.55], [0, 0.55], col);
+        quad(D, [v[i][0] - ox, y1 + 0.8, v[i][1] - oy], [v[j][0] - ox, y1 + 0.8, v[j][1] - oy], [inn[j][0] - ox, y1 + 0.8, inn[j][1] - oy], [inn[i][0] - ox, y1 + 0.8, inn[i][1] - oy], [0, 0.5], [0.1, 0.5], [0.1, 0.55], [0, 0.55], col); }
+      if (floors <= 4 && minD > 4 && rnd < 0.75) tanks.push({x: cx + (hash(n, 11) - 0.5) * minD * 0.4 - ox, y: y1, z: cy + (hash(n, 13) - 0.5) * minD * 0.4 - oy, sx: 1, sy: 1, sz: 1, ry: 0, c: [0xdcdcd6, 0x9fb6c8, 0xd8d0b8][Math.floor(hash(n, 19) * 3)]});
+    }
+  }
+  const g = new THREE.Group();
+  const mesh = (D, mat) => { if (!D.p.length) return; const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(D.p, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(D.u, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(D.c, 3)); geo.computeVertexNormals(); g.add(new THREE.Mesh(geo, mat)); };
+  S.forEach((D, k) => mesh(D, new THREE.MeshLambertMaterial({map: T.walls[k], vertexColors: true, side: THREE.DoubleSide})));
+  mesh(RT, new THREE.MeshLambertMaterial({map: T.roofTile, vertexColors: true, side: THREE.DoubleSide}));
+  mesh(RF, new THREE.MeshLambertMaterial({map: T.roofFlat, vertexColors: true, side: THREE.DoubleSide}));
+  if (tanks.length) {
+    if (!G.tank) { const c = new THREE.CylinderGeometry(0.6, 0.6, 1.3, 12); c.translate(0, 1.35, 0); const st = new THREE.BoxGeometry(1.1, 0.7, 1.1); st.translate(0, 0.35, 0); G.tank = mergeGeos([c, st]); }
+    g.add(inst(G.tank, new THREE.MeshLambertMaterial({color: 0xffffff}), tanks));
+  }
+  return g;
+}
+
 // ---------- map layers reused at true scale (buildings, piers, bridges) ----------
 function buildExtras() {
   if (extras) { scene.remove(extras); extras.traverse(m => { if (m.geometry) m.geometry.dispose(); }); extras = null; }
   if (!L) return;
   extras = new THREE.Group(); extras.position.y = Z0; // those layers use heights above mean sea level
   const hf = (x, z) => { const s = A.sampleSync(ox + x, oy + z); return !s ? 0 : s.d === A.LAND ? s.elev : 0; };
-  for (const f of [() => L.buildings(ox, oy, 1200, 1), () => L.structures(ox, oy, 1200, 1), () => L.bridges(ox, oy, 1200, 1, hf)]) { try { const m = f(); if (m) extras.add(m); } catch (e) { console.warn(e); } }
+  let own = null; try { own = walkBuildings(1200); } catch (e) { console.warn(e); }
+  for (const f of [() => own ? null : L.buildings(ox, oy, 1200, 1), () => L.structures(ox, oy, 1200, 1), () => L.bridges(ox, oy, 1200, 1, hf)]) { try { const m = f(); if (m) extras.add(m); } catch (e) { console.warn(e); } }
   scene.add(extras);
+  if (own) { if (bldG) { scene.remove(bldG); bldG.traverse(m => { if (m.geometry) m.geometry.dispose(); }); } bldG = own; scene.add(own); } // heights here are in the walk frame already
 }
 
 // ---------- filmed places (walk3d.js: closed solids from the user's own videos) = the measured layer ----------
@@ -866,7 +976,8 @@ function setup() {
 ・サンゴの群体（枝状・テーブル・塊状・ヤギ類）、海草、岩、がれき、マングローブ（ESA WorldCover）、陸の木（樹高データ）を種類ごとに配置<br>
 ・干潮で出る礁: 航空写真（沖は衛星画像）で白波が立つ所を、海図で浅く Allen Coral Atlas で礁・岩・がれきの所に限って、最低水面から0.3〜0.6mの高さの礁として作っています（潮位を下げると出てきます）<br>
 ・道路: OpenStreetMap の道路の中心線から、種類ごとに幅・舗装・白線を推定して作り、電柱と電線を35mおきに置いています<br>
-・地面の模様: 種類ごとの模様画像（生成AI、Nano Banana で作成）を貼っています<br>
+・陸の地面: 航空写真の色で草地・赤土の畑・舗装（アスファルト／コンクリート）・白い砂利に分け、種類ごとの模様画像（生成AI、Nano Banana で作成）を貼っています。舗装は平らにしています<br>
+・建物: 形と高さは地図データ、見た目は推定です。航空写真で屋根が赤い平屋は赤瓦の寄棟、ほかはコンクリートの陸屋根（手すり壁・給水タンク付き）にしています<br>
 ・撮影した立体（実測）がある所は、それを優先して表示します。「実測だけ」で補った部分を隠し、「補完を色付き」で補った部分をだいだい色にします。<br>
 ・高さは最低水面が基準。潮位は石垣の平均水面を約1.0mとした目安です。<br>
 操作: PCは W A S D／矢印で移動、ドラッグで向き、Shiftで走る、Space/C で浮く・沈む。スマホは左の丸で移動、画面ドラッグで向き、▲▼で浮く・沈む。VRゴーグルは左スティックで移動、右スティックで向きと上下。<br>
@@ -943,6 +1054,7 @@ function clearAll() {
   for (const T of tiles.values()) dropTile(T); tiles.clear(); queue = [];
   if (far) { scene.remove(far); far.geometry.dispose(); far = null; }
   if (extras) { scene.remove(extras); extras.traverse(m => { if (m.geometry) m.geometry.dispose(); }); extras = null; }
+  if (bldG) { scene.remove(bldG); bldG.traverse(m => { if (m.geometry) m.geometry.dispose(); }); bldG = null; }
   if (capMesh) { scene.remove(capMesh); capMesh.traverse(m => { if (m.geometry) { m.geometry.dispose(); m.material.dispose(); } }); capMesh = null; }
   lat.clear();
 }
@@ -1006,7 +1118,7 @@ function classAt(x, z) {
   const gx = x + ox, gy = z + oy, T = tiles.get(tileKey(Math.floor(gx / TS), Math.floor(gy / TS)));
   if (!T) return null; const i = Math.round(gx - T.ti * TS), j = Math.round(gy - T.tj * TS); return T.K[Math.min(TS, j) * N1 + Math.min(TS, i)];
 }
-function stats() { const s = {tiles: tiles.size, queue: queue.length, objs: {}, cls: {}}; for (const T of tiles.values()) for (const k of T.K) s.cls[k] = (s.cls[k] || 0) + 1; for (const T of tiles.values()) if (T.counts) for (const [k, v] of Object.entries(T.counts)) s.objs[k] = (s.objs[k] || 0) + v; s.farSurf = farSurf.length; s.surfAt = farSurf.filter((_, i) => i % Math.max(1, Math.floor(farSurf.length / 6)) === 0).map(p => A.g2ll(p[0], p[1]).map(v => +v.toFixed(5))); s.calls = renderer.info.render.calls; s.tris = renderer.info.render.triangles; return s; }
+function stats() { const s = {tiles: tiles.size, queue: queue.length, objs: {}, cls: {}}; for (const T of tiles.values()) for (const k of T.K) s.cls[k] = (s.cls[k] || 0) + 1; for (const T of tiles.values()) if (T.counts) for (const [k, v] of Object.entries(T.counts)) s.objs[k] = (s.objs[k] || 0) + v; s.bld = bStat; s.farSurf = farSurf.length; s.surfAt = farSurf.filter((_, i) => i % Math.max(1, Math.floor(farSurf.length / 6)) === 0).map(p => A.g2ll(p[0], p[1]).map(v => +v.toFixed(5))); s.calls = renderer.info.render.calls; s.tris = renderer.info.render.triangles; return s; }
 
 // ---------- per frame ----------
 const fwd = new THREE.Vector3(), right = new THREE.Vector3();
