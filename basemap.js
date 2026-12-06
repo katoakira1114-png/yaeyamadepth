@@ -190,10 +190,15 @@ function bgApply(mode) {
   document.querySelectorAll('input[name=bgm]').forEach(i => { i.checked = +i.value === mode; });
   localStorage.setItem('bgm', JSON.stringify(BGM));
   bgSheetStat();
+  if (mode && was !== mode && typeof toast === 'function') { // say on screen whether the tiles arrive (to find out what blocks them on a phone)
+    const s0 = {...bgStat};
+    setTimeout(() => { if (BGM.mode !== mode) return; const ok = bgStat.ok - s0.ok, ng = bgStat.fail - s0.fail;
+      toast(`${BGL[mode].name}: 読み込み 成功${ok}・失敗${ng}` + (bgStat.err ? `（${bgStat.err}）` : '') + (ok ? '' : '。画面を少し動かしても出なければ、この表示をスクショで送ってください')); }, 6000);
+  }
 }
 $('bBg').onclick = () => { $('bgs').hidden = false; bgSheetStat(); };
 $('bBgClose').onclick = () => { $('bgs').hidden = true; };
-document.querySelectorAll('input[name=bgm]').forEach(i => { i.onchange = () => bgApply(+i.value); });
+document.querySelectorAll('input[name=bgm]').forEach(i => { i.onchange = () => { try { bgApply(+i.value); } catch (e) { if (typeof toast === 'function') toast('背景の切り替えでエラー: ' + (e && e.message || e)); } }; });
 $('bgop').oninput = () => { BGM.op = $('bgop').value / 100; $('bgopv').textContent = $('bgop').value + '%'; localStorage.setItem('bgm', JSON.stringify(BGM)); requestDraw(); };
 $('bBgSave').onclick = bgSaveArea;
 $('bBgDel').onclick = async () => { await caches.delete(BG_SAVED); await caches.delete(BG_AUTO); $('bgmsg').textContent = '保存した背景を消しました。'; bgSheetStat(); };

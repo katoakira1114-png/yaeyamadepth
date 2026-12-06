@@ -294,7 +294,7 @@ function draw() {
   // with a background map the depth tiles go to a layer of their own: a finer tile replaces the coarser one under it
   // (clear, then draw), and the whole layer is laid over the photo / map at the chosen strength
   const bg = BGM.mode > 0 && typeof drawBasemap === 'function', layered = bg || !!COAST, g = layered ? depthLayer() : ctx;
-  if (bg) drawBasemap(gx0, gy0, gx1, gy1);
+  if (bg) try { drawBasemap(gx0, gy0, gx1, gy1); } catch (e) { bgStat.err = 'draw ' + String(e && e.message || e).slice(0, 60); ctx.setTransform(1, 0, 0, 1, 0, 0); }
   const blit = t => {
     if (t.state !== 'ok') return;
     const [x, y] = g2s(t.gx0, t.gy0), px = t.res * view.s;
