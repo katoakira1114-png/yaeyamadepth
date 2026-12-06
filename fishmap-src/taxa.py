@@ -49,9 +49,43 @@ _f("イソギンチャク類", "イソギンチャク センジュイソギン�
 _f("ハードコーラル", "コモンシコロサンゴ サオトメシコロサンゴ ユビエダハマサンゴ コブハマサンゴ リュウキュウキッカサンゴ アオサンゴ ミドリイシ テーブルサンゴ")
 _f("ソフトコーラル・ヤギ", "リュウキュウイソバナ ソフトコーラル ウミトサカ")
 
-def taxa_for(species_list):
+# 2026-12 追加（南ぬ島の過去ログ・iNaturalist）
+FAM_CAT.update({"ツノダシ科": 2, "メギス科": 2, "タナバタウオ科": 2, "カミソリウオ科": 2, "ハコフグ科": 2, "サバヒー科": 0,
+                "カワアナゴ科": 3, "クロホシマンジュウダイ科": 3, "アカエイ科": 4, "マダコ科": 6, "カニダマシ科": 7,
+                "オトヒメエビ科": 7, "テナガエビ科（カクレエビ類）": 7})
+_f("スズメダイ科", "ネッタイスズメダイ モンツキスズメダイ オキナワスズメダイ ミツボシクロスズメダイ ヤマブキスズメダイ")
+_f("フサカサゴ科", "ヒレボシミノカサゴ オニカサゴ"); _f("テンジクダイ科", "スカシテンジクダイ クロスジスカシテンジクダイ ネオンテンジクダイ")
+_f("カマス科", "タイワンカマス"); _f("チョウチョウウオ科", "ハタタテダイ"); _f("イサキ科", "ヒレグロコショウダイ アヤコショウダイ")
+_f("ハゼ科", "アオギハゼ"); _f("タナバタウオ科", "ツバメタナバタウオ"); _f("タカサゴ科", "ニセタカサゴ イッセンタカサゴ ウメイロモドキ")
+_f("カミソリウオ科", "カミソリウオ"); _f("アカエイ科", "マダラエイ ヤッコエイ"); _f("フエフキダイ科", "ノコギリダイ"); _f("サバヒー科", "サバヒー")
+_f("フエダイ科", "ロクセンフエダイ"); _f("イットウダイ科", "ウケグチイットウダイ"); _f("ニザダイ科", "ミヤコテングハギ")
+_f("ハコフグ科", "クロハコフグ"); _f("イソギンポ科", "ゴイシギンポ エリグロギンポ"); _f("ベラ科", "シチセンベラ セジロノドグロベラ")
+_f("コチ科", "エンマゴチ"); _f("ウツボ科", "ニセゴイシウツボ"); _f("ツバメウオ科", "ミカヅキツバメウオ"); _f("ツノダシ科", "ツノダシ")
+_f("テナガエビ科（カクレエビ類）", "ナデシコカクレエビ"); _f("モエビ科", "イソギンチャクエビ"); _f("オトヒメエビ科", "オトヒメエビ")
+_f("カニダマシ科", "アカホシカニダマシ"); _f("マダコ科", "ワモンダコ"); _f("ハードコーラル", "ホソエダナガレハナサンゴ ナガレハナサンゴ ハマサンゴ")
+_f("ハタ科", "ニジハタ ユカタハタ シロブチハタ")
+
+# 学名の属 → 科（iNaturalist・GBIF の記録用）
+GENUS = {}
+def _g(fam, genera):
+    for g in genera.split(): GENUS[g] = fam
+_g("スズメダイ科", "Abudefduf Chrysiptera Pomacentrus Stegastes Dascyllus Pycnochromis Amphiprion Chromis")
+_g("ニザダイ科", "Acanthurus Ctenochaetus Naso Zebrasoma"); _g("ツノダシ科", "Zanclus")
+_g("ハゼ科", "Periophthalmus Rhinogobius Amblygobius Eviota Trimma Eviotops Koumansetta Amblyeleotris Valenciennea Redigobius Yongeichthys Oxyurichthys Nemateleotris Ctenogobiops")
+_g("イソギンポ科", "Meiacanthus Ecsenius Cirripectes"); _g("ハタ科", "Cephalopholis Epinephelus Plectropomus Variola")
+_g("ハナダイ類（ハタ科）", "Pseudanthias"); _g("キンチャクダイ科", "Centropyge Pomacanthus"); _g("ブダイ科", "Chlorurus Scarus")
+_g("フエフキダイ科", "Monotaxis Lethrinus"); _g("チョウチョウウオ科", "Chaetodon Heniochus"); _g("ゴンベ科", "Paracirrhites")
+_g("ベラ科", "Coris Gomphosus Pseudocheilinus Choerodon Bodianus Thalassoma Halichoeres"); _g("メギス科", "Pictichromis")
+_g("アイゴ科", "Siganus"); _g("カワハギ科", "Paraluteres"); _g("モンガラカワハギ科", "Balistapus Sufflamen Rhinecanthus")
+_g("ハリセンボン科", "Diodon"); _g("フグ科", "Arothron"); _g("ハードコーラル", "Leptoria Acropora Porites Pocillopora Montipora")
+_g("テンジクダイ科", "Ostorhinchus Fibramia Nectamia Pristicon Fowleria Cheilodipterus"); _g("ウツボ科", "Uropterygius Gymnothorax")
+_g("ユゴイ科", "Kuhlia"); _g("シマイサキ科", "Terapon"); _g("ボラ科", "Moolgarda Mugil Crenimugil"); _g("フサカサゴ科", "Pteropterus Pterois Dendrochirus")
+_g("カワアナゴ科", "Ophiocara Eleotris"); _g("クロホシマンジュウダイ科", "Scatophagus"); _g("ウナギ科", "Anguilla"); _g("ツバメウオ科", "Platax")
+_g("タナバタウオ科", "Plesiops"); _g("イットウダイ科", "Sargocentron Myripristis Neoniphon")
+
+def taxa_for(species_list, sci=None):
     out = {}
     for sp in species_list:
-        fam = FAM.get(sp)
+        fam = FAM.get(sp) or GENUS.get(((sci or {}).get(sp) or "").split(" ")[0])
         out[sp] = [CATS[FAM_CAT[fam]] if fam else CATS[-1], fam or "分類未確定"]
     return out

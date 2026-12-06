@@ -485,6 +485,94 @@ PN = "南ぬ島ダイブサイト ブログ"
 def pn(slug): return "https://www.painushima-divesite.com/blog/" + slug + "/"
 PNIMG = "https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/"
 SIGHTINGS = f"""
+2026-11-30|マンタ|KUR||{PN}|{pn('%e6%b0%b4%e9%9d%a2%e4%bc%91%e6%81%af%e4%b8%ad%e3%81%ab%e6%b0%b4%e9%9d%a2%e3%83%9e%e3%83%b3%e3%82%bf')}|黒島タートルリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB300012-840x630.jpg
+2026-11-30|ウメイロモドキ、ナデシコカクレエビ|KUR||{PN}|{pn('%e6%b0%b4%e9%9d%a2%e4%bc%91%e6%81%af%e4%b8%ad%e3%81%ab%e6%b0%b4%e9%9d%a2%e3%83%9e%e3%83%b3%e3%82%bf')}|黒島V字ドロップ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB300067-473x630.jpg
+2026-11-30|デバスズメダイ、カクレクマノミ、テングカワハギ|TAK||{PN}|{pn('%e6%b0%b4%e9%9d%a2%e4%bc%91%e6%81%af%e4%b8%ad%e3%81%ab%e6%b0%b4%e9%9d%a2%e3%83%9e%e3%83%b3%e3%82%bf')}|竹富島ジャガリコ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/DJI_20261130142110_0092_D-840x630.jpg
+2026-12-06|グルクン|TAK||{PN}|{pn('%e6%b5%b7%e5%ba%95%e3%81%8b%e3%82%89%e6%b9%a7%e3%81%8d%e5%87%ba%e3%82%8b%e6%b8%a9%e6%b3%89')}|竹富島海底温泉（浅場）|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/PC060003-473x630.jpg
+2026-12-06|コモンシコロサンゴ、クロオビアトヒキテンジクダイ、ハナミノカサゴ、カクレクマノミ、クマノミ、ハマクマノミ|TAK||{PN}|{pn('%e6%b5%b7%e5%ba%95%e3%81%8b%e3%82%89%e6%b9%a7%e3%81%8d%e5%87%ba%e3%82%8b%e6%b8%a9%e6%b3%89')}|竹富島ジャガリコ（浅場）|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/PC060028-840x630.jpg
+2026-12-04|アオウミガメ|KUR||{PN}|{pn('%e3%82%b5%e3%83%b3%e3%82%b4%e3%81%ae%e6%a5%bd%e5%9c%92%e3%81%a7%e7%99%92%e3%81%97%e3%83%80%e3%82%a4%e3%83%96')}|黒島カメパラ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/PC040016-840x630.jpg
+2026-12-04|ハマクマノミ、アカホシカニダマシ|KUR||{PN}|{pn('%e3%82%b5%e3%83%b3%e3%82%b4%e3%81%ae%e6%a5%bd%e5%9c%92%e3%81%a7%e7%99%92%e3%81%97%e3%83%80%e3%82%a4%e3%83%96')}|黒島マンタランチ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/PC040029-840x630.jpg
+2026-12-04|ユビエダハマサンゴ、デバスズメダイ、ネッタイスズメダイ、モンツキスズメダイ、アカネハナゴイ、ネッタイミノカサゴ、アカククリ|ISG_W|nagurabay|{PN}|{pn('%e3%82%b5%e3%83%b3%e3%82%b4%e3%81%ae%e6%a5%bd%e5%9c%92%e3%81%a7%e7%99%92%e3%81%97%e3%83%80%e3%82%a4%e3%83%96')}|名蔵湾ロコロック|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/PC040062-840x630.jpg
+2026-12-03|スカシテンジクダイ、ミナミホタテウミヘビ|TAK||{PN}|{pn('%e3%82%b9%e3%83%bc%e3%83%91%e3%83%bc%e3%83%96%e3%83%ab%e3%83%bc%ef%bc%86%e5%a4%a7%e7%89%a9%ef%bc%81')}|竹富島ミドルブック|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/DJI_20261203085552_0024_D-840x630.jpg
+2026-12-03|バラクーダ、イソマグロ|TAK||{PN}|{pn('%e3%82%b9%e3%83%bc%e3%83%91%e3%83%bc%e3%83%96%e3%83%ab%e3%83%bc%ef%bc%86%e5%a4%a7%e7%89%a9%ef%bc%81')}|竹富島トカキンの根|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/PC030031-840x630.jpg
+2026-12-03|コモンシコロサンゴ、デバスズメダイ|TAK||{PN}|{pn('%e3%82%b9%e3%83%bc%e3%83%91%e3%83%bc%e3%83%96%e3%83%ab%e3%83%bc%ef%bc%86%e5%a4%a7%e7%89%a9%ef%bc%81')}|竹富島ジャガリコ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/PC030079-840x630.jpg
+2026-12-02|ユビエダハマサンゴ、ハナゴイ、キンギョハナダイ、シコクスズメダイ、アサドスズメダイ、アオウミガメ、クマノミ|ISG_W|osaki|{PN}|{pn('%e5%8f%8d%e5%89%87%e7%b4%9a%e3%81%ab%e5%8f%af%e6%84%9b%e3%81%84%e4%bb%95%e8%8d%89%e3%81%ae')}|大崎ハナゴイリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/PC020023-840x630.jpg
+2026-12-02|アオウミガメ|ISG_W|ogamizaki|{PN}|{pn('%e5%8f%8d%e5%89%87%e7%b4%9a%e3%81%ab%e5%8f%af%e6%84%9b%e3%81%84%e4%bb%95%e8%8d%89%e3%81%ae')}|御神崎オープンハート|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/PC020065-473x630.jpg
+2026-12-02|タイワンカマス|ISG_W|manta|{PN}|{pn('%e5%8f%8d%e5%89%87%e7%b4%9a%e3%81%ab%e5%8f%af%e6%84%9b%e3%81%84%e4%bb%95%e8%8d%89%e3%81%ae')}|川平石崎マンタシティ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/PC020073-840x630.jpg
+2026-12-01|キンギョハナダイ、アカネハナゴイ、アオウミガメ、クマノミ|ISG_W|osaki|{PN}|{pn('%e4%bb%8a%e5%b9%b4%e3%82%82%e3%81%82%e3%81%a3%e3%81%a8%e3%81%84%e3%81%86%e9%96%93%e3%81%ab12%e6%9c%88%ef%bd%9e')}|大崎ウミカラマツの根|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/DJI_20261201092303_0007_D-884x630.jpg
+2026-12-01|アカククリ、キンメモドキ、クロスジスカシテンジクダイ、ハナヒゲウツボ|ISG_W|osaki|{PN}|{pn('%e4%bb%8a%e5%b9%b4%e3%82%82%e3%81%82%e3%81%a3%e3%81%a8%e3%81%84%e3%81%86%e9%96%93%e3%81%ab12%e6%9c%88%ef%bd%9e')}|大崎アカククリの館|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/DJI_20261201103124_0014_D-840x630.jpg
+2026-12-01|セジロクマノミ|ISG_E||{PN}|{pn('%e4%bb%8a%e5%b9%b4%e3%82%82%e3%81%82%e3%81%a3%e3%81%a8%e3%81%84%e3%81%86%e9%96%93%e3%81%ab12%e6%9c%88%ef%bd%9e')}|桜口アウトリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/12/PC010080-473x630.jpg
+2026-11-19|イシガキカエルウオ|ISG_E||{PN}|{pn('%e4%bb%8a%e5%ad%a3%e6%9c%80%e5%bc%b7%e5%af%92%e6%b3%a2%e8%a5%b2%e6%9d%a5')}|桜口アウトリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB190009-840x630.jpg
+2026-11-19|ホソエダナガレハナサンゴ、ナデシコカクレエビ、ハマクマノミ|ISG_E|miyarabay|{PN}|{pn('%e4%bb%8a%e5%ad%a3%e6%9c%80%e5%bc%b7%e5%af%92%e6%b3%a2%e8%a5%b2%e6%9d%a5')}|宮良湾ドロップ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB190032-840x630.jpg
+2026-11-19|グルクン、アカホシカニダマシ、アオウミガメ|ISG_E|miyarabay|{PN}|{pn('%e4%bb%8a%e5%ad%a3%e6%9c%80%e5%bc%b7%e5%af%92%e6%b3%a2%e8%a5%b2%e6%9d%a5')}|宮良湾トカキンの根|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB190058-840x630.jpg
+2026-11-18|マンタ|ISG_W|manta|{PN}|{pn('%e8%b2%b8%e3%81%97%e5%88%87%e3%82%8a%e7%8a%b6%e6%85%8b%e3%81%a7%e3%83%9e%e3%83%b3%e3%82%bf%e3%82%a6%e3%82%a9%e3%83%83%e3%83%81%e3%83%b3%e3%82%b0%ef%bc%81')}|川平石崎マンタシティ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB180014-840x630.jpg
+2026-11-18|マンタ|ISG_W|manta|{PN}|{pn('%e8%b2%b8%e3%81%97%e5%88%87%e3%82%8a%e7%8a%b6%e6%85%8b%e3%81%a7%e3%83%9e%e3%83%b3%e3%82%bf%e3%82%a6%e3%82%a9%e3%83%83%e3%83%81%e3%83%b3%e3%82%b0%ef%bc%81')}|川平石崎マンタスクランブル|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB180035-840x630.jpg
+2026-11-17|ハタタテダイ、アカククリ、ネオンテンジクダイ、クロオビアトヒキテンジクダイ|ISG_W|nagurabay|{PN}|{pn('%e3%83%8b%e3%83%a5%e3%83%bc%e3%83%9d%e3%82%a4%e3%83%b3%e3%83%88%ef%bd%9e%ef%bc%81')}|名蔵湾ロコローション（シュノーケルでも）|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB170010-840x630.jpg
+2026-11-17|ナンヨウハギ、オトヒメエビ、クマノミ、アオウミガメ|KUR||{PN}|{pn('%e3%83%8b%e3%83%a5%e3%83%bc%e3%83%9d%e3%82%a4%e3%83%b3%e3%83%88%ef%bd%9e%ef%bc%81')}|黒島タートルリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB170017-840x630.jpg
+2026-11-16|モンツキカエルウオ|KUR||{PN}|{pn('%e6%b0%b4%e9%9d%a2%e3%81%ab%e6%89%93%e3%81%a1%e4%bb%98%e3%81%91%e3%82%8b%e9%9b%a8%e7%b2%92')}|黒島カメパラ（浅場）|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB160023-840x630.jpg
+2026-11-16|ミナミハタンポ、アカククリ、アカマツカサ、ハナゴンベ|KUR||{PN}|{pn('%e6%b0%b4%e9%9d%a2%e3%81%ab%e6%89%93%e3%81%a1%e4%bb%98%e3%81%91%e3%82%8b%e9%9b%a8%e7%b2%92')}|黒島仲本ケーブ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB160047-840x630.jpg
+2026-11-16|ハナゴイ、グルクン、ヒレグロコショウダイ、アヤコショウダイ|PNR||{PN}|{pn('%e6%b0%b4%e9%9d%a2%e3%81%ab%e6%89%93%e3%81%a1%e4%bb%98%e3%81%91%e3%82%8b%e9%9b%a8%e7%b2%92')}|新城島ビッグコーナー|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB160066-840x630.jpg
+2026-11-15|アカマツカサ、アオギハゼ、ツバメタナバタウオ、クマノミ|ISG_E||{PN}|{pn('%e3%82%b9%e3%82%b3%e3%83%bc%e3%83%b3%e3%81%a8%e6%8a%9c%e3%81%91%e3%82%8b%e9%9d%92%e3%81%84%e6%b5%b7%e3%81%ab%e3%81%af')}|桜口アウトリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB150014-840x630.jpg
+2026-11-15|ウメイロモドキ、ニセタカサゴ、イッセンタカサゴ、クマササハナムロ、グルクン、カスミチョウチョウウオ、アオウミガメ|ISG_E|miyarabay|{PN}|{pn('%e3%82%b9%e3%82%b3%e3%83%bc%e3%83%b3%e3%81%a8%e6%8a%9c%e3%81%91%e3%82%8b%e9%9d%92%e3%81%84%e6%b5%b7%e3%81%ab%e3%81%af')}|宮良湾トカキンの根|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB150027-840x630.jpg
+2026-11-14|アカネハナゴイ、ハナゴイ、キンギョハナダイ、アオウミガメ、ハマクマノミ|ISG_W|osaki|{PN}|{pn('3%e6%9e%9a%e3%81%ae%e3%83%9e%e3%83%b3%e3%82%bf%e3%81%8c%e3%83%9b%e3%83%90%e3%83%aa%e3%83%b3%e3%82%b0')}|大崎ハナダイの根|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB140083-840x630.jpg
+2026-11-14|アカククリ、ツバメウオ、ハナヒゲウツボ、カミソリウオ、カクレクマノミ|ISG_W|osaki|{PN}|{pn('3%e6%9e%9a%e3%81%ae%e3%83%9e%e3%83%b3%e3%82%bf%e3%81%8c%e3%83%9b%e3%83%90%e3%83%aa%e3%83%b3%e3%82%b0')}|大崎アカククリの館|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB140039-840x630.jpg
+2026-11-14|マンタ|ISG_W|manta|{PN}|{pn('3%e6%9e%9a%e3%81%ae%e3%83%9e%e3%83%b3%e3%82%bf%e3%81%8c%e3%83%9b%e3%83%90%e3%83%aa%e3%83%b3%e3%82%b0')}|川平石崎マンタシティ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB140081-840x630.jpg
+2026-11-12|アオウミガメ、カクレクマノミ|ISG_W|osaki|{PN}|{pn('%e3%82%a6%e3%83%8d%e3%83%aa%e3%81%a7%e3%82%82%e3%83%9e%e3%83%b3%e3%82%bf')}|大崎カメハウス|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB120020-473x630.jpg
+2026-11-12|マンタ|ISG_W|manta|{PN}|{pn('%e3%82%a6%e3%83%8d%e3%83%aa%e3%81%a7%e3%82%82%e3%83%9e%e3%83%b3%e3%82%bf')}|川平石崎マンタシティ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB120056-840x630.jpg
+2026-11-12|クマノミ|ISG_E||{PN}|{pn('%e3%82%a6%e3%83%8d%e3%83%aa%e3%81%a7%e3%82%82%e3%83%9e%e3%83%b3%e3%82%bf')}|桜口アウトリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB120075-840x630.jpg
+2026-11-11|ナンヨウハギ、アオウミガメ、ネムリブカ、アカマツカサ|KUR||{PN}|{pn('%e9%bb%92%e5%b3%b6%e3%81%ae%e6%b5%b7')}|黒島タートルリーフ/V字ドロップ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB110001-840x630.jpg
+2026-11-10|クマノミ、ミツボシクロスズメダイ|ISG_E||{PN}|{pn('%e5%af%92%e6%b0%97%e3%81%ab%e8%b2%a0%e3%81%91%e3%81%9a')}|桜口インリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB100006-840x630.jpg
+2026-11-10|ハマクマノミ|ISG_E||{PN}|{pn('%e5%af%92%e6%b0%97%e3%81%ab%e8%b2%a0%e3%81%91%e3%81%9a')}|桜口アウトリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB100029-840x630.jpg
+2026-11-09|グルクン、タイマイ、アオウミガメ|ISG_E|miyarabay|{PN}|{pn('%e5%8c%97%e9%a2%a8%e5%bc%b7%e3%82%81%e3%81%ae%e4%bb%8a%e6%97%a5%e3%81%af')}|宮良ドロップ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB090014-840x630.jpg
+2026-11-09|ハマクマノミ、イソギンチャクエビ、クマノミ、カクレクマノミ|ISG_E|miyarabay|{PN}|{pn('%e5%8c%97%e9%a2%a8%e5%bc%b7%e3%82%81%e3%81%ae%e4%bb%8a%e6%97%a5%e3%81%af')}|宮良ハマクマ城|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/DJI_20261109105158_0012_D-840x630.jpg
+2026-11-09|コブシメ、アカホシカニダマシ、アオウミガメ、ツノダシ|ISG_E|miyarabay|{PN}|{pn('%e5%8c%97%e9%a2%a8%e5%bc%b7%e3%82%81%e3%81%ae%e4%bb%8a%e6%97%a5%e3%81%af')}|宮良トカキンの根|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB090033-840x630.jpg
+2026-11-08|アオウミガメ、ネムリブカ|KUR||{PN}|{pn('%e3%83%91%e3%83%8a%e3%83%aa%e3%81%a7%e3%83%9e%e3%83%b3%e3%82%bf')}|黒島カメパラ（シュノーケルでも・浅場）|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/DJI_20261108105423_0020_D-840x630.jpg
+2026-11-08|ハナゴンベ、メガネモチノウオ、カノコイセエビ|KUR||{PN}|{pn('%e3%83%91%e3%83%8a%e3%83%aa%e3%81%a7%e3%83%9e%e3%83%b3%e3%82%bf')}|黒島V字ドロップ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB080020-840x630.jpg
+2026-11-08|グルクン、マンタ|PNR||{PN}|{pn('%e3%83%91%e3%83%8a%e3%83%aa%e3%81%a7%e3%83%9e%e3%83%b3%e3%82%bf')}|パナリビッグコーナー|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/DJI_20261108130234_0086_D-840x630.jpg
+2026-11-07|コモンシコロサンゴ、ハマサンゴ、ゴシキエビ、ワモンダコ、ナガレハナサンゴ、ニセアカホシカクレエビ|ISG_W|nagurabay|{PN}|{pn('%e9%a2%a8%e3%81%a4%e3%82%88')}|名蔵湾ギネス|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/DJI_20261107091734_0066_D-840x630.jpg
+2026-11-07|アカククリ、キンメモドキ、クマノミ|ISG_W|osaki|{PN}|{pn('%e9%a2%a8%e3%81%a4%e3%82%88')}|大崎アカククリの館|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/DJI_20261107103117_0069_D-840x630.jpg
+2026-11-07|アオウミガメ、カミソリウオ|ISG_W|osaki|{PN}|{pn('%e9%a2%a8%e3%81%a4%e3%82%88')}|大崎ハナゴイリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB070038-840x630.jpg
+2026-11-06|グルクン、カスミチョウチョウウオ、ノコギリダイ、サバヒー、ナンヨウハギ|KUR||{PN}|{pn('%e9%bb%92%e5%b3%b6%e3%82%a8%e3%83%aa%e3%82%a2%e3%81%ae')}|黒島タートルリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/DJI_20261106110517_0052_D-840x630.jpg
+2026-11-06|ミナミハタンポ、アカマツカサ、ハナゴンベ、ヤマブキスズメダイ、ナデシコカクレエビ|KUR||{PN}|{pn('%e9%bb%92%e5%b3%b6%e3%82%a8%e3%83%aa%e3%82%a2%e3%81%ae')}|黒島V字ドロップ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB060013-840x630.jpg
+2026-11-06|アカククリ、ミナミハタンポ|KUR||{PN}|{pn('%e9%bb%92%e5%b3%b6%e3%82%a8%e3%83%aa%e3%82%a2%e3%81%ae')}|黒島仲本ケーブ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB060052-840x630.jpg
+2026-11-05|マダラエイ、アカネハナゴイ、キンギョハナダイ|ISG_W|osaki|{PN}|{pn('%e3%81%a9%e3%81%a9%e3%83%bc%e3%82%93%e3%81%a8%e3%83%9e%e3%83%80%e3%83%a9%e3%82%a8%e3%82%a4')}|大崎カメハウス/ハナダイの根|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB050005-473x630.jpg
+2026-11-05|アオウミガメ|ISG_W|ogamizaki|{PN}|{pn('%e3%81%a9%e3%81%a9%e3%83%bc%e3%82%93%e3%81%a8%e3%83%9e%e3%83%80%e3%83%a9%e3%82%a8%e3%82%a4')}|御神崎オープンハート|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB050051-840x630.jpg
+2026-11-05|マンタ|ISG_W|manta|{PN}|{pn('%e3%81%a9%e3%81%a9%e3%83%bc%e3%82%93%e3%81%a8%e3%83%9e%e3%83%80%e3%83%a9%e3%82%a8%e3%82%a4')}|川平石崎マンタシティ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB050058-840x630.jpg
+2026-11-04|アカククリ、ノコギリダイ、アカヒメジ、キンメモドキ、スカシテンジクダイ、クマノミ、ハナヒゲウツボ|ISG_W|osaki|{PN}|{pn('%ef%bc%91%ef%bc%91%e6%9c%88%e3%81%aa%e3%81%ae%e3%81%ab%e3%83%9d%e3%82%ab%e3%83%9d%e3%82%ab%e9%99%bd%e6%b0%97')}|大崎アカククリの館|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB040021-840x630.jpg
+2026-11-04|ユビエダハマサンゴ、シコクスズメダイ、アサドスズメダイ、オキナワスズメダイ、キンギョハナダイ、アカネハナゴイ、アオウミガメ|ISG_W|osaki|{PN}|{pn('%ef%bc%91%ef%bc%91%e6%9c%88%e3%81%aa%e3%81%ae%e3%81%ab%e3%83%9d%e3%82%ab%e3%83%9d%e3%82%ab%e9%99%bd%e6%b0%97')}|大崎ハナゴイリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB040062-840x630.jpg
+2026-11-04|コモンシコロサンゴ、デバスズメダイ、ヨスジフエダイ、ウケグチイットウダイ、クマノミ、ロクセンスズメダイ、グルクン|TAK||{PN}|{pn('%ef%bc%91%ef%bc%91%e6%9c%88%e3%81%aa%e3%81%ae%e3%81%ab%e3%83%9d%e3%82%ab%e3%83%9d%e3%82%ab%e9%99%bd%e6%b0%97')}|竹富島ジャガイモの根（シュノーケルでも）|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/DJI_20261104143434_0002_D-840x630.jpg
+2026-11-03|アオウミガメ、カスミチョウチョウウオ、ハナゴイ、グルクン|KUR||{PN}|{pn('%e9%bb%92%e5%b3%b6%e3%83%bb%e6%96%b0%e5%9f%8e%e5%b3%b6%e3%81%b8')}|黒島タートルリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB030012-840x630.jpg
+2026-11-03|ノコギリダイ、ロクセンフエダイ、ミヤコテングハギ、バラフエダイ|PNR||{PN}|{pn('%e9%bb%92%e5%b3%b6%e3%83%bb%e6%96%b0%e5%9f%8e%e5%b3%b6%e3%81%b8')}|パナリビッグコーナー（シュノーケルでも）|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB030049-840x630.jpg
+2026-11-02|アカククリ、キンメモドキ、ハナヒゲウツボ|ISG_W|osaki|{PN}|{pn('%e3%83%9e%e3%83%b3%e3%82%bf%ef%bc%98%e6%9e%9a%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81')}|大崎アカククリの館|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB020009-840x630.jpg
+2026-11-02|マンタ|ISG_W|manta|{PN}|{pn('%e3%83%9e%e3%83%b3%e3%82%bf%ef%bc%98%e6%9e%9a%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81')}|川平石崎マンタシティ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB020055-840x630.jpg
+2026-11-02|オニカサゴ、アオウミガメ|ISG_W|osaki|{PN}|{pn('%e3%83%9e%e3%83%b3%e3%82%bf%ef%bc%98%e6%9e%9a%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81%ef%bc%81')}|大崎ハナゴイリーフ/ドロップ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB020085-840x630.jpg
+2026-11-01|クマノミ、クロハコフグ|ISG_E||{PN}|{pn('%ef%bc%91%ef%bc%91%e6%9c%88%e3%83%9e%e3%83%b3%e3%82%bf%e3%81%ae%e8%88%9e%e3%81%84')}|桜口アウトリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB010007-473x630.jpg
+2026-11-01|アオウミガメ、チンアナゴ|ISG_W|osaki|{PN}|{pn('%ef%bc%91%ef%bc%91%e6%9c%88%e3%83%9e%e3%83%b3%e3%82%bf%e3%81%ae%e8%88%9e%e3%81%84')}|大崎カメハウス|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/PB010024-473x630.jpg
+2026-11-01|マンタ|ISG_W|manta|{PN}|{pn('%ef%bc%91%ef%bc%91%e6%9c%88%e3%83%9e%e3%83%b3%e3%82%bf%e3%81%ae%e8%88%9e%e3%81%84')}|川平石崎マンタシティ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/11/DJI_20261101143040_0016_D-840x630.jpg
+2026-10-31|ヤッコエイ、アカククリ|ISG_W|osaki|{PN}|{pn('%e3%83%8f%e3%83%ad%e3%82%a6%e3%82%a3%e3%83%bc%e3%83%b3%f0%9f%8e%83')}|大崎アカククリの館|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA310002-840x630.jpg
+2026-10-31|アカネハナゴイ、キンギョハナダイ、アオウミガメ|ISG_W|osaki|{PN}|{pn('%e3%83%8f%e3%83%ad%e3%82%a6%e3%82%a3%e3%83%bc%e3%83%b3%f0%9f%8e%83')}|大崎ハナダイの根|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA310049-840x630.jpg
+2026-10-31|コブシメ|ISG_W|osaki|{PN}|{pn('%e3%83%8f%e3%83%ad%e3%82%a6%e3%82%a3%e3%83%bc%e3%83%b3%f0%9f%8e%83')}|大崎ハナゴイリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA310088-840x630.jpg
+2026-10-28|ゴイシギンポ、ホソエダナガレハナサンゴ、ナデシコカクレエビ、ハマクマノミ|ISG_E|miyarabay|{PN}|{pn('%e6%9d%b1%e6%b5%b7%e5%b2%b8%e3%82%a8%e3%83%aa%e3%82%a2%e3%81%ae%e6%b5%b7%e3%81%ab')}|宮良湾ドロップ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA280004-840x630.jpg
+2026-10-28|アオウミガメ、シチセンベラ|ISG_E|miyarabay|{PN}|{pn('%e6%9d%b1%e6%b5%b7%e5%b2%b8%e3%82%a8%e3%83%aa%e3%82%a2%e3%81%ae%e6%b5%b7%e3%81%ab')}|宮良湾ケーブ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA280021-840x630.jpg
+2026-10-28|クマノミ、ツノダシ|ISG_E||{PN}|{pn('%e6%9d%b1%e6%b5%b7%e5%b2%b8%e3%82%a8%e3%83%aa%e3%82%a2%e3%81%ae%e6%b5%b7%e3%81%ab')}|桜口アウトリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA280044-840x630.jpg
+2026-10-27|クマノミ、ハマクマノミ|ISG_E||{PN}|{pn('%e5%a4%a7%e3%81%8d%e3%81%aa%e3%82%a2%e3%83%bc%e3%83%81%e3%82%84%e3%82%b1%e3%83%bc%e3%83%96')}|桜口アウトリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA270003-840x630.jpg
+2026-10-27|セジロノドグロベラ、ツバメウオ、アオギハゼ|ISG_E||{PN}|{pn('%e5%a4%a7%e3%81%8d%e3%81%aa%e3%82%a2%e3%83%bc%e3%83%81%e3%82%84%e3%82%b1%e3%83%bc%e3%83%96')}|釜口アウトリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA270014-840x630.jpg
+2026-10-27|アオウミガメ|ISG_E|miyarabay|{PN}|{pn('%e5%a4%a7%e3%81%8d%e3%81%aa%e3%82%a2%e3%83%bc%e3%83%81%e3%82%84%e3%82%b1%e3%83%bc%e3%83%96')}|宮良湾トカキンの根|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA270029-741x630.jpg
+2026-10-20|アオウミガメ、チンアナゴ|ISG_W|osaki|{PN}|{pn('%e5%8f%b0%e9%a2%a830%e5%8f%b7%e3%81%ae%e5%89%8d%e3%81%ab')}|大崎カメハウス|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA200014-473x630.jpg
+2026-10-20|エンマゴチ|ISG_W|nagurabay|{PN}|{pn('%e5%8f%b0%e9%a2%a830%e5%8f%b7%e3%81%ae%e5%89%8d%e3%81%ab')}|名蔵湾ロコロック|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/DJI_20261020110559_0015_D-840x630.jpg
+2026-10-20|コモンシコロサンゴ、ヨスジフエダイ、デバスズメダイ、グルクン|TAK||{PN}|{pn('%e5%8f%b0%e9%a2%a830%e5%8f%b7%e3%81%ae%e5%89%8d%e3%81%ab')}|竹富島ジャガイモの根|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/DJI_20261020133747_0035_D-840x630.jpg
+2026-10-19|キンギョハナダイ、アカネハナゴイ、ハナゴイ、ユビエダハマサンゴ、ヒレボシミノカサゴ、アオウミガメ|ISG_W|osaki|{PN}|{pn('%e6%88%bb%e3%82%8d%e3%81%86%e3%81%a8%e3%81%97%e3%81%9f%e3%81%be%e3%81%95%e3%81%ab%e3%81%9d%e3%81%ae%e6%99%82%ef%bc%81')}|大崎ハナゴイリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA190020-840x630.jpg
+2026-10-19|スミレナガハナダイ、ニセゴイシウツボ、ネムリブカ|ISG_W|osaki|{PN}|{pn('%e6%88%bb%e3%82%8d%e3%81%86%e3%81%a8%e3%81%97%e3%81%9f%e3%81%be%e3%81%95%e3%81%ab%e3%81%9d%e3%81%ae%e6%99%82%ef%bc%81')}|大崎ドロップ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA190030-473x630.jpg
+2026-10-19|マンタ|ISG_W|manta|{PN}|{pn('%e6%88%bb%e3%82%8d%e3%81%86%e3%81%a8%e3%81%97%e3%81%9f%e3%81%be%e3%81%95%e3%81%ab%e3%81%9d%e3%81%ae%e6%99%82%ef%bc%81')}|川平石崎マンタシティ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA190061-840x630.jpg
+2026-10-18|ハナゴイ、グルクン、アオウミガメ、コブシメ|ISG_W|osaki|{PN}|{pn('%e6%9c%80%e9%ab%98%e3%81%ae%e3%82%b7%e3%83%a7%e3%83%bc%e3%82%bf%e3%82%a4%e3%83%a0')}|大崎ハナダイの根|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/DJI_20261018133129_0022_D-840x630.jpg
+2026-10-18|ノコギリダイ、アカヒメジ、ハナヒゲウツボ|ISG_W|osaki|{PN}|{pn('%e6%9c%80%e9%ab%98%e3%81%ae%e3%82%b7%e3%83%a7%e3%83%bc%e3%82%bf%e3%82%a4%e3%83%a0')}|大崎アカククリの館|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA180044-840x630.jpg
+2026-10-18|ミカヅキツバメウオ、マンタ|ISG_W|manta|{PN}|{pn('%e6%9c%80%e9%ab%98%e3%81%ae%e3%82%b7%e3%83%a7%e3%83%bc%e3%82%bf%e3%82%a4%e3%83%a0')}|川平石崎マンタスクランブル|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA180054-840x630.jpg
+2026-10-17|ハナゴイ、エリグロギンポ、アオウミガメ|ISG_W|osaki|{PN}|{pn('%e6%82%a0%e3%80%85%e3%81%a8%e9%80%9a%e3%82%8a%e9%81%8e%e3%81%8e%e3%81%a6')}|大崎ハナゴイリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/DJI_20261017093010_0080_D-840x630.jpg
+2026-10-17|クマノミ|ISG_W|osaki|{PN}|{pn('%e6%82%a0%e3%80%85%e3%81%a8%e9%80%9a%e3%82%8a%e9%81%8e%e3%81%8e%e3%81%a6')}|大崎ドロップ（シュノーケルでも）|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA170039-840x630.jpg
+2026-10-17|マンタ|ISG_W|manta|{PN}|{pn('%e6%82%a0%e3%80%85%e3%81%a8%e9%80%9a%e3%82%8a%e9%81%8e%e3%81%8e%e3%81%a6')}|川平石崎マンタスクランブル|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA170047-840x630.jpg
+2026-10-16|ネッタイミノカサゴ|ISG_W|osaki|{PN}|{pn('%e3%81%8f%e3%81%a4%e3%82%8d%e3%81%90%e3%82%a6%e3%82%b5%e3%82%ae')}|大崎ハナゴイリーフ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA160004-840x630.jpg
+2026-10-16|ゴシキエビ、アオウミガメ、ユビエダハマサンゴ|ISG_W|osaki|{PN}|{pn('%e3%81%8f%e3%81%a4%e3%82%8d%e3%81%90%e3%82%a6%e3%82%b5%e3%82%ae')}|大崎カメハウス|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA160022-840x630.jpg
+2026-10-16|ワモンダコ|ISG_W|osaki|{PN}|{pn('%e3%81%8f%e3%81%a4%e3%82%8d%e3%81%90%e3%82%a6%e3%82%b5%e3%82%ae')}|大崎ドロップ|https://www.painushima-divesite.com/system/wp-content/uploads/2026/10/PA160044-840x630.jpg
 2026-11-29|カクレクマノミ|ISG_E||{PN}|{pn('%e6%9c%ac%e6%97%a5%e3%82%82%e5%8c%97%e9%a2%a8%e5%bc%b7%e3%82%81%e3%81%ae%e7%9f%b3%e5%9e%a3%e5%b3%b6%ef%bd%9e')}|桜口アウトリーフ南（東海岸）|{PNIMG}DJI_20261129085159_0003_D-840x630.jpg
 2026-11-29|グルクン、ホワイトチップシャーク、ウミガメ|ISG_E|miyarabay|{PN}|{pn('%e6%9c%ac%e6%97%a5%e3%82%82%e5%8c%97%e9%a2%a8%e5%bc%b7%e3%82%81%e3%81%ae%e7%9f%b3%e5%9e%a3%e5%b3%b6%ef%bd%9e')}|宮良湾ドロップ|{PNIMG}DJI_20261129085159_0003_D-840x630.jpg
 2026-11-27|ウミガメ、タイマイ、クマササハナムロ|KUR||{PN}|{pn('%e7%9c%9f%e4%b8%8a%e3%82%92%e9%80%9a%e9%81%8e%e3%81%97%e3%81%a6%e3%82%a2%e3%83%a1%e3%82%a4%e3%82%b8%e3%83%b3%e3%82%b0%ef%bd%9e%ef%bc%81')}|黒島カメパラ（アオウミガメ3匹が同じ根に）|{PNIMG}DJI_20261127091548_0002_D-840x630.jpg
@@ -608,6 +696,108 @@ SIGHTINGS = f"""
 |カスミチョウチョウウオ、イソマグロ|ISG_N|hirakubozaki|{MD}|{MDU}|平久保灯台下|
 |イソマグロ、ロウニンアジ|ISG_E||{MD}|{MDU}|安良口（島の東側）|
 """
+# iNaturalist の観察記録（harvest.py の inat 候補から）: 観察日|和名|学名|緯度|経度|誤差m(空=記載なし)|位置ぼかし(1)|グレード|CC写真|URL
+INAT_SRC = "iNaturalist"
+INAT = """
+2026-06-15|ミナミトビハゼ|Periophthalmus argentilineatus|24.4062738783|124.1754439473|28469|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/771888812/medium.jpg|https://www.inaturalist.org/observations/418907181
+2026-06-14|ロクセンスズメダイ|Abudefduf sexfasciatus|24.4062738783|124.1754439473|28469|0|needs_id|https://inaturalist-open-data.s3.amazonaws.com/photos/771885835/medium.jpg|https://www.inaturalist.org/observations/418905798
+2026-06-14|ネズスズメダイ|Chrysiptera glauca|24.4062738783|124.1754439473|28469|0|needs_id|https://inaturalist-open-data.s3.amazonaws.com/photos/771885607/medium.jpg|https://www.inaturalist.org/observations/418905702
+2026-06-14|シマハギ|Acanthurus triostegus|24.4062738783|124.1754439473|28469|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/771883661/medium.jpg|https://www.inaturalist.org/observations/418904775
+2025-09-04|シマヨシノボリ|Rhinogobius nagoyae|24.4824951126|124.3309918684|4|1|research|https://inaturalist-open-data.s3.amazonaws.com/photos/771429820/medium.jpg|https://www.inaturalist.org/observations/418680918
+2026-12-03|オウゴンニジギンポ|Meiacanthus atrodorsalis|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553759
+2026-12-03|ニジハタ|Cephalopholis urodeta|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553757
+2026-12-03|イシガキカエルウオ|Ecsenius yaeyamaensis|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553753
+2026-12-03|ルリヤッコ|Centropyge bispinosa|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553752
+2026-12-03|ハゲブダイ|Chlorurus spilurus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553751
+2026-12-03|レモンスズメダイ|Chrysiptera rex|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553745
+2026-12-03|ヨコシマクロダイ|Monotaxis grandoculis|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553744
+2026-12-03|タテガミカエルウオ|Cirripectes castaneus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553743
+2026-12-03|イッテンチョウチョウウオ|Chaetodon unimaculatus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553738
+2026-12-03|メガネゴンベ|Paracirrhites arcatus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553736
+2026-12-03|ルリスズメダイ|Chrysiptera cyanea|24.4737244117|124.1152200467||0|research||https://www.inaturalist.org/observations/418553734
+2026-12-03|サラサハゼ|Amblygobius phalaena|24.4737244117|124.1152200467||0|research||https://www.inaturalist.org/observations/418553731
+2026-12-03|ミスジリュウキュウスズメダイ|Dascyllus aruanus|24.4737244117|124.1152200467||0|research||https://www.inaturalist.org/observations/418553729
+2026-12-03|クロメガネスズメダイ|Pomacentrus vaiuli|24.4737244117|124.1152200467||0|research||https://www.inaturalist.org/observations/418553725
+2026-12-03|アカハラヤッコ|Centropyge ferrugata|24.4737244117|124.1152200467||0|research||https://www.inaturalist.org/observations/418553724
+2026-12-03|ルリホシスズメダイ|Stegastes lacrymatus|24.4737244117|124.1152200467||0|research||https://www.inaturalist.org/observations/418553723
+2026-12-03|ユカタハタ|Cephalopholis miniata|24.4737244117|124.1152200467||0|research||https://www.inaturalist.org/observations/418553719
+2026-12-03|ハタタテハゼ|Nemateleotris magnifica|24.4737244117|124.1152200467||0|research||https://www.inaturalist.org/observations/418553718
+2026-12-03|チゴベニハゼ|Trimma naudei|24.4737244117|124.1152200467||0|research||https://www.inaturalist.org/observations/418553712
+2026-12-03|オヨギイソハゼ|Eviotops bifasciatus|24.4737244117|124.1152200467||0|research||https://www.inaturalist.org/observations/418553710
+2026-12-03|キンセンハゼ|Koumansetta hectori|24.4737244117|124.1152200467||0|research||https://www.inaturalist.org/observations/418553706
+2026-12-03|シロブチハタ|Epinephelus maculatus|24.4737244117|124.1152200467||0|needs_id||https://www.inaturalist.org/observations/418553705
+2026-12-03|ハマクマノミ|Amphiprion frenatus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553704
+2026-12-03|ナガレサンゴ|Leptoria phrygia|24.4901037814|124.1671854571||1|research||https://www.inaturalist.org/observations/418553699
+2026-12-03|ミスジチョウチョウウオ|Chaetodon lunulatus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553698
+2026-12-03|クレナイニセスズメ|Pictichromis porphyrea|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553694
+2026-12-03|サザナミハギ|Ctenochaetus striatus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553693
+2026-12-03|タテガミカエルウオ|Cirripectes castaneus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553691
+2026-12-03|クギベラ|Gomphosus varius|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553688
+2026-12-03|ヒフキアイゴ|Siganus unimaculatus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553687
+2026-12-03|シコクスズメダイ|Pycnochromis margaritifer|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553686
+2026-12-03|オオモンハゲブダイ|Chlorurus bowersi|24.5718379812|124.0294202553||1|research||https://www.inaturalist.org/observations/418553685
+2026-12-03|サザナミハギ|Ctenochaetus striatus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553684
+2026-12-03|ニセモチノウオ|Pseudocheilinus hexataenia|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553683
+2026-12-03|ミヤコテングハギ|Naso lituratus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553682
+2026-12-03|セグロチョウチョウウオ|Chaetodon ephippium|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553681
+2026-12-03|クロメガネスズメダイ|Pomacentrus vaiuli|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553680
+2026-12-03|トゲチョウチョウウオ|Chaetodon auriga|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553677
+2026-12-03|シコクスズメダイ|Pycnochromis margaritifer|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553676
+2026-12-03|クロメガネスズメダイ|Pomacentrus vaiuli|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553675
+2026-12-03|メガネゴンベ|Paracirrhites arcatus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553673
+2026-12-03|フィリピンスズメダイ|Pomacentrus philippinus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553672
+2026-12-03|ナミダクロハギ|Acanthurus japonicus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553669
+2026-12-03|アサドスズメダイ|Pomacentrus lepidogenys|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553668
+2026-12-03|ナガニザ|Acanthurus nigrofuscus|24.4871580883|124.1184065117||0|research||https://www.inaturalist.org/observations/418553667
+2026-12-03|マトフエフキ|Lethrinus harak|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553666
+2026-12-03|ヒメダテハゼ|Amblyeleotris steinitzi|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553665
+2026-12-03|キンギョハナダイ|Pseudanthias nobilis|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553663
+2026-12-03|レモンスズメダイ|Chrysiptera rex|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553662
+2026-12-03|クサビベラ|Choerodon anchorago|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553659
+2026-12-03|ヒレグロベラ|Bodianus loxozonus|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553658
+2026-12-03|ヒメアイゴ|Siganus virgatus|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553656
+2026-12-03|ヒメクロイトハゼ|Valenciennea parva|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553655
+2026-12-03|ノコギリハギ|Paraluteres prionurus|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553654
+2026-12-03|ニセネッタイスズメダイ|Pomacentrus amboinensis|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553652
+2026-12-03|クマドリ|Balistapus undulatus|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553650
+2026-12-03|ヒメアイゴ|Siganus virgatus|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553649
+2026-12-03|オビブダイ|Scarus schlegeli|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553648
+2026-12-03|ホシゴンベ|Paracirrhites forsteri|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553646
+2026-12-03|ツマジロモンガラ|Sufflamen chrysopterum|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553645
+2026-12-03|ネズミフグ|Diodon hystrix|24.4741371283|124.1143048267||0|research||https://www.inaturalist.org/observations/418553644
+2026-03-22|ヒナハゼ|Redigobius bikolanus|24.4242416667|124.1290278333|2|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/771082556/medium.jpg|https://www.inaturalist.org/observations/418506993
+2026-03-23|キンセンイシモチ|Ostorhinchus properuptus|24.499045|124.2304466667|3|0|needs_id|https://inaturalist-open-data.s3.amazonaws.com/photos/771081581/medium.jpg|https://www.inaturalist.org/observations/418506309
+2026-03-26|アミキカイウツボ|Uropterygius micropterus|24.2845209443|124.1654840878|250|1|research|https://inaturalist-open-data.s3.amazonaws.com/photos/771080104/medium.jpg|https://www.inaturalist.org/observations/418505596
+2025-09-02|シマスズメダイ|Abudefduf sordidus|24.3314283333|124.1844116667|4|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/771078771/medium.jpg|https://www.inaturalist.org/observations/418504949
+2025-09-02|ギンユゴイ|Kuhlia mugil|24.3311116667|124.1836|7|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/771078103/medium.jpg|https://www.inaturalist.org/observations/418504649
+2025-09-04|オオクチユゴイ|Kuhlia rupestris|24.4921366667|124.2432166667|16|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/771077243/medium.jpg|https://www.inaturalist.org/observations/418504298
+2025-09-04|ミナミトビハゼ|Periophthalmus argentilineatus|24.49788|124.2337116667|3|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/770423265/medium.jpg|https://www.inaturalist.org/observations/418181230
+2026-03-22|コトヒキ|Terapon jarbua|24.4026431381|124.2002890366|3|1|research|https://inaturalist-open-data.s3.amazonaws.com/photos/770226590/medium.jpg|https://www.inaturalist.org/observations/418082848
+2026-07-20|シズクキカイウツボ|Uropterygius marmoratus|24.4336193951|123.029506359|3|1|research|https://inaturalist-open-data.s3.amazonaws.com/photos/770226325/medium.jpg|https://www.inaturalist.org/observations/418082685
+2026-03-23|タイワンメナダ|Moolgarda seheli|24.5698887356|124.3578405104|215|1|needs_id|https://inaturalist-open-data.s3.amazonaws.com/photos/770213370/medium.jpg|https://www.inaturalist.org/observations/418075845
+2026-04-15|キミオコゼ|Pteropterus radiatus|24.4725083333|123.003175|3|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/770209814/medium.jpg|https://www.inaturalist.org/observations/418073884
+2026-11-28|ツムギハゼ|Yongeichthys nebulosus|24.4669730992|124.3194119869|4|1|research|https://inaturalist-open-data.s3.amazonaws.com/photos/770136169/medium.jpg|https://www.inaturalist.org/observations/418040215
+2026-11-28|ミナミトビハゼ|Periophthalmus argentilineatus|24.5370881671|124.3664182508|244|1|research|https://inaturalist-open-data.s3.amazonaws.com/photos/770135970/medium.jpg|https://www.inaturalist.org/observations/418040121
+2026-11-14|ツノダシ|Zanclus cornutus|24.4688716667|124.1453555|4|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/769879281/medium.jpg|https://www.inaturalist.org/observations/417908706
+2026-11-03|ホシマダラハゼ|Ophiocara porocephalum|24.5324143399|122.8700218663|30069|1|needs_id|https://inaturalist-open-data.s3.amazonaws.com/photos/769848990/medium.jpg|https://www.inaturalist.org/observations/417891217
+2026-11-01|クモマダラハゼ|Ophiocara gigas|24.4211716098|122.8773772575|30069|1|needs_id|https://inaturalist-open-data.s3.amazonaws.com/photos/769847905/medium.jpg|https://www.inaturalist.org/observations/417891207
+2026-11-01|クロホシマンジュウダイ|Scatophagus argus|24.464437566|122.9775560865|30069|1|research|https://inaturalist-open-data.s3.amazonaws.com/photos/769845643/medium.jpg|https://www.inaturalist.org/observations/417891205
+2026-11-14|ボラ|Mugil cephalus|24.2696984225|123.8707393638|16|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/769347960/medium.jpg|https://www.inaturalist.org/observations/417643982
+2026-11-15|オオウナギ|Anguilla marmorata|24.2696072549|123.8703405912|35|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/768322058/medium.jpg|https://www.inaturalist.org/observations/417129346
+2026-09-12|ワモンフグ|Arothron reticularis|24.3590583|124.2105655||0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/767874399/medium.jpg|https://www.inaturalist.org/observations/416906597
+2026-09-10|アマミイシモチ|Fibramia amboinensis|24.3561769709|124.2128124833|947|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/767871523/medium.jpg|https://www.inaturalist.org/observations/416905127
+2026-09-06|オニハタタテダイ|Heniochus monoceros|24.3385651819|124.1534614788|523|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/767866191/medium.jpg|https://www.inaturalist.org/observations/416902787
+2026-09-11|ホソスジナミダテンジクダイ|Nectamia fusca|24.3376708096|124.153356141|174|0|needs_id|https://inaturalist-open-data.s3.amazonaws.com/photos/767865243/medium.jpg|https://www.inaturalist.org/observations/416902419
+2026-09-11|ミスジアカヒレイシモチ|Pristicon trimaculatus|24.3381094751|124.1536812407|597|0|needs_id|https://inaturalist-open-data.s3.amazonaws.com/photos/767864832/medium.jpg|https://www.inaturalist.org/observations/416902093
+2026-09-11|ミナミフトスジイシモチ|Ostorhinchus nigrofasciatus|24.3375347541|124.1532620795|173|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/767864163/medium.jpg|https://www.inaturalist.org/observations/416901579
+2026-09-11|シボリ|Fowleria variegata|24.3374083981|124.1534662868|347|0|needs_id|https://inaturalist-open-data.s3.amazonaws.com/photos/767863198/medium.jpg|https://www.inaturalist.org/observations/416901140
+2026-09-03|ナンヨウツバメウオ|Platax orbicularis|24.3481162493|124.1427407786|49|0|research|https://inaturalist-open-data.s3.amazonaws.com/photos/767852970/medium.jpg|https://www.inaturalist.org/observations/416896137
+2026-11-22|タナバタウオ|Plesiops coeruleolineatus|24.3016600135|124.1503366077|5|1|needs_id|https://inaturalist-open-data.s3.amazonaws.com/photos/766349077/medium.jpg|https://www.inaturalist.org/observations/416144793
+2026-11-22|ミナミフトスジイシモチ|Ostorhinchus nigrofasciatus|24.3747430165|124.0057637601|6|1|research|https://inaturalist-open-data.s3.amazonaws.com/photos/766349005/medium.jpg|https://www.inaturalist.org/observations/416144740
+2026-11-22|ホシエビス|Sargocentron punctatissimum|24.2619100294|124.0899383021|11|1|research|https://inaturalist-open-data.s3.amazonaws.com/photos/766348901/medium.jpg|https://www.inaturalist.org/observations/416144702
+2026-11-21|カマヒレマツゲハゼ|Oxyurichthys cornutus|24.4682958743|124.3703063415|3|1|research|https://inaturalist-open-data.s3.amazonaws.com/photos/766348820/medium.jpg|https://www.inaturalist.org/observations/416144666
+"""
+
 SHALLOW_SIGHT = ("シュノーケル","浅","干潮","リーフ上","最大8m","最大10m","5m","7〜8m","8m前後","最大13m")
 
 SHALLOW_WORDS = ("サーフ","浅","シャロー","干潟","河口","リーフ","砂浜","ビーチ","フラット","立ち込み","汽水","マングローブ")
@@ -619,6 +809,7 @@ VIA = {
     AQ: ("ダイビングショップのログ", "一次", "ブログの記事を読んで記録"),
     PN: ("ダイビングショップのログ", "一次", "ブログの記事を読んで記録"),
     MD: ("ダイビング誌のスポットガイド", "二次", "ガイドの記事を読んで記録（日付なしの定番情報）"),
+    "iNaturalist": ("市民科学の観察記録（iNaturalist）", "一次", "iNaturalist の公開 API で八重山の範囲を毎週自動取得"),
     RS: ("新聞の釣り情報欄", "二次", "新聞サイトの記事を読んで記録"),
 }
 def provenance(r):
@@ -633,10 +824,49 @@ def provenance(r):
         kind, hand, how = ("ブログ・店のサイト", "一次", "ウェブ検索で見つけた記事を読んで記録")
     if r["spot"]:
         sp = SPOTS[r["spot"]]
-        loc = ("場所ほぼ確定" if sp[3] == "high" else "地名・ポイント名レベル") + "：" + (r["basis"] or "本文の地名から")
+        loc = ("座標あり（観察者の GPS）" if r["spot"].startswith("inat_") else "場所ほぼ確定" if sp[3] == "high" else "地名・ポイント名レベル") + "：" + (r["basis"] or "本文の地名から")
     else:
-        loc = "エリアだけ（本文に細かい場所がない）"
+        loc = "エリアだけ（" + (r["basis"] or "本文に細かい場所がない") + "）"
     return {"src_kind": kind, "hand": hand, "via": how, "loc": loc}
+
+def _km(a, b, c, d):
+    import math
+    return math.hypot((a - c) * 111.0, (b - d) * 111.0 * math.cos(math.radians(a)))
+
+def inat_area(lat, lng):
+    """the smallest 八重山 area circle that holds the point, else the nearest one"""
+    ys = [(k, v) for k, v in AREAS.items() if v[4] == "八重山"]
+    inside = [(v[3], k) for k, v in ys if _km(lat, lng, v[1], v[2]) <= v[3]]
+    if inside:
+        return min(inside)[1]
+    return min((_km(lat, lng, v[1], v[2]), k) for k, v in ys)[1]
+
+def inat_records(start):
+    out = []
+    for line in (l for l in INAT.strip().splitlines() if l.strip()):
+        d, sp, sci, lat, lng, acc, obs, grade, photo, url = [x.strip() for x in line.split("|")]
+        lat, lng = float(lat), float(lng)
+        area = inat_area(lat, lng)
+        accm = float(acc) if acc else None
+        spot = None
+        if obs != "1" and (accm is None or accm <= 1000):
+            spot = "inat_%.3f_%.3f" % (lat, lng)
+            if spot not in SPOTS:
+                SPOTS[spot] = ("iNaturalist 観察地点（%.3f, %.3f）" % (lat, lng), round(lat, 4), round(lng, 4),
+                               "high" if accm is not None and accm <= 100 else "mid", area)
+        g = {"research": "研究用グレード（ほかの人が同定を確認）", "needs_id": "同定待ち"}.get(grade, grade)
+        if obs == "1":
+            where = "観察者が位置をぼかして公開（約 20km 四方のどこか）"
+        elif accm is None:
+            where = "観察者の座標（誤差の記載なし）"
+        else:
+            where = "観察者の座標（誤差 %d m）" % accm
+        r = {"id": start + len(out) + 1, "date": d, "species": sp, "sci": sci, "size": "", "area": area, "spot": spot,
+             "source": INAT_SRC, "url": url, "note": g, "kind": "sighting", "photo": photo or None, "bg": None,
+             "shallow": False, "basis": where}
+        r["key"] = hashlib.sha1(f"I|{url}|{sp}".encode()).hexdigest()[:10]
+        out.append(r)
+    return out
 
 def build():
     recs = []
@@ -673,17 +903,18 @@ def build():
             r["shallow"] = any(w in note for w in SHALLOW_SIGHT)
             r["basis"] = ("ダイビングポイント名（ボートで潜る場所なので位置はだいたい）" if spot else None)
             recs.append(r)
+    recs += inat_records(len(recs))
     for r in recs:
         r.update(provenance(r))
     keys = [r["key"] for r in recs]
     assert len(keys) == len(set(keys)), "duplicate key"
     out = {
-        "updated": "2026-11-30",
+        "updated": "2026-12-07",
         "areas": {k: {"name": v[0], "lat": v[1], "lng": v[2], "radius_km": v[3], "group": v[4]} for k, v in AREAS.items()},
         "spots": {k: {"name": v[0], "lat": v[1], "lng": v[2], "precision": v[3], "area": v[4]} for k, v in SPOTS.items()},
         "records": recs,
         "cats": CATS,
-        "taxa": taxa_for(sorted({r["species"] for r in recs})),
+        "taxa": taxa_for(sorted({r["species"] for r in recs}), {r["species"]: r.get("sci") for r in recs if r.get("sci")}),
     }
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "catches.json"), "w", encoding="utf-8") as f:
