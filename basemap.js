@@ -84,8 +84,16 @@ async function ophLoad() {
     requestDraw();
   } catch (e) { ophIdx = {lo: [], hi: []}; }
 }
+function ophEvict() { // 1024² photos are ~4 MB each in memory: keep the 24 used last
+  const ok = [...ophBmp.entries()].filter(([, e]) => e.bmp);
+  if (ok.length <= 24) return;
+  ok.sort((a, b) => a[1].used - b[1].used);
+  for (const [k, e] of ok.slice(0, ok.length - 24)) { try { e.bmp.close(); } catch (er) {} ophBmp.delete(k); }
+}
 function ophDraw(gx0, gy0, gx1, gy1) {
   if (!ophIdx) { ophLoad(); return; }
+  if ((gx1 - gx0) > 30000) return; // island-wide view: the GSI tiles are enough, skip the heavy offline photos
+  ophEvict();
   for (const kind of view.s * 0.7 > 0.35 ? ['lo', 'hi'] : ['lo']) {
     const span = 1024 * OPH[kind].res;
     for (const [i, j] of ophIdx[kind] || []) {
@@ -97,6 +105,7 @@ function ophDraw(gx0, gy0, gx1, gy1) {
         e = {bmp: null}; ophBmp.set(k, e);
         getData('data/v3/' + (j < 0 ? 'n/' : '') + 'photo/' + k + '.webp').then(b => createImageBitmap(b)).then(b => { e.bmp = b; requestDraw(); }).catch(() => {});
       }
+      e.used = performance.now();
       if (!e.bmp) continue;
       const [x, y] = g2s(tx, ty); ctx.imageSmoothingEnabled = true;
       ctx.drawImage(e.bmp, x, y, span * view.s, span * view.s);

@@ -458,6 +458,7 @@ let botMode = 0, botImgs = {};
 const BOTF = {1: 'data/v3/bottom_sat.webp', 2: 'data/v3/bottom.webp', 3: 'data/v3/benthic.webp', 4: 'data/v3/wetland.webp'};
 $('bBot').onclick = async () => {
   botMode = (botMode + 1) % 5; $('bBot').classList.toggle('on', botMode > 0);
+  for (const k of Object.keys(botImgs)) if (+k !== botMode) { try { botImgs[k].close(); } catch (e) {} delete botImgs[k]; } // 5672×4080 ≈ 90 MB each: keep only the one on show
   if (botMode && !botImgs[botMode]) {
     try { botImgs[botMode] = await loadBitmap(await getData(BOTF[botMode])); }
     catch (e) { toast('海底の色データを読み込めませんでした'); botMode = 0; $('bBot').classList.remove('on'); }

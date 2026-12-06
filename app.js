@@ -172,6 +172,7 @@ function contours(t) {
   if (!levels.length) return paths;
   for (let y = 0; y + 1 < h; y++) for (let x = 0; x + 1 < w; x++) {
     const i = y * w + x, a = F[i], b = F[i + 1], c = F[i + w + 1], d = F[i + w];
+    if (D[i] < 0 || D[i + 1] < 0 || D[i + w] < 0 || D[i + w + 1] < 0) continue; // at the shore the coastline is the line
     const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
     if (hi - lo < 1e-6 || hi < 1) continue;
     for (const [L, cls] of levels) {
@@ -189,7 +190,7 @@ function contours(t) {
 const CSTYLE = [[1.8, .75], [1.4, .55], [1.1, .4], [.9, .3]]; // per class: width (css px), opacity
 function drawContours(list) {
   ctx.save(); ctx.setTransform(view.s, 0, 0, view.s, VW / 2 - view.cx * view.s, VH / 2 - view.cy * view.s);
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
   for (const t of list) {
     if (!t.cont) t.cont = contours(t);
     for (const k in t.cont) {
@@ -284,12 +285,28 @@ function depthLayer() {
 function repaintTiles() { for (const t of tiles.values()) if (t.state === 'ok' && t.T) t.img = paint(t.T, t.ivs); requestDraw(); }
 function requestDraw() { if (!drawReq) { drawReq = true; requestAnimationFrame(draw); } }
 
+// While a finger is moving the map, the last full picture is just shifted / scaled (cheap); the full redraw
+// (tiles, contours, coastline, photo) runs when the finger lifts or the wheel stops.
+let moving = false, moveTimer = 0, snapCv = null, snapView = null;
+function gestureDraw(idleEnd) {
+  moving = true; clearTimeout(moveTimer);
+  if (idleEnd) moveTimer = setTimeout(endMove, 180);
+  requestDraw();
+}
+function endMove() { clearTimeout(moveTimer); if (moving) { moving = false; requestDraw(); } }
 function draw() {
   drawReq = false;
   if (!META || paused2d) return;
   clampView();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#0a1640'; ctx.fillRect(0, 0, VW, VH);
+  if (moving && snapCv && snapCv.width === VW && snapCv.height === VH) {
+    const k = view.s / snapView.s, ox = VW / 2 - VW / 2 * k + (snapView.cx - view.cx) * view.s, oy = VH / 2 - VH / 2 * k + (snapView.cy - view.cy) * view.s;
+    const b = tiles.get('base'); // the coarse whole-area tile fills the edges that the shifted picture leaves open
+    if (b && b.state === 'ok') { const [x, y] = g2s(b.gx0, b.gy0), px = b.res * view.s; ctx.imageSmoothingEnabled = true; ctx.drawImage(b.img, x, y, b.T.w * px, b.T.h * px); }
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(snapCv, ox, oy, VW * k, VH * k);
+    drawScale(); return;
+  }
   const [gx0, gy0] = s2g(0, 0), [gx1, gy1] = s2g(VW, VH), span = META.ch * META.st;
   // with a background map the depth tiles go to a layer of their own: a finer tile replaces the coarser one under it
   // (clear, then draw), and the whole layer is laid over the photo / map at the chosen strength
@@ -358,7 +375,10 @@ function draw() {
     ctx.fillStyle = '#2f7cff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * dpr; ctx.beginPath(); ctx.arc(sx, sy, 8 * dpr, 0, 7); ctx.fill(); ctx.stroke();
   }
   drawScale();
-  try { localStorage.setItem('view', JSON.stringify(view)); } catch (e) {}
+  if (!snapCv) snapCv = document.createElement('canvas');
+  if (snapCv.width !== VW || snapCv.height !== VH) { snapCv.width = VW; snapCv.height = VH; }
+  snapCv.getContext('2d').drawImage(cv, 0, 0); snapView = {...view};
+  clearTimeout(draw.save); draw.save = setTimeout(() => { try { localStorage.setItem('view', JSON.stringify(view)); } catch (e) {} }, 500);
 }
 function drawScale() {
   const mpp = 1 / (view.s / dpr), target = 100 * mpp, p = Math.pow(10, Math.floor(Math.log10(target)));
@@ -393,7 +413,7 @@ cv.addEventListener('pointermove', e => {
   if (follow) setFollow(false);
   if (now.dist && st.dist) view.s = st.s * now.dist / st.dist;
   view.cx = st.g[0] - (now.c[0] - VW / 2) / view.s; view.cy = st.g[1] - (now.c[1] - VH / 2) / view.s;
-  requestDraw();
+  gestureDraw(false);
 });
 function endPtr(e) {
   if (!ptrs.has(e.pointerId)) return;
@@ -402,6 +422,7 @@ function endPtr(e) {
   const wasTap = gesture && !gesture.moved && !gesture.lp && gesture.maxN === 1 && performance.now() - gesture.t < 500;
   if (wasTap) onTap(e.clientX * dpr, e.clientY * dpr);
   gesture = ptrs.size ? {start: snapshot(), t: performance.now(), moved: true, n: ptrs.size, maxN: gesture.maxN} : null;
+  if (!ptrs.size) endMove();
 }
 cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', endPtr);
 cv.addEventListener('contextmenu', e => e.preventDefault()); // long press is ours (3D), not the browser menu
@@ -411,7 +432,7 @@ cv.addEventListener('wheel', e => {
   view.s *= Math.exp(-e.deltaY * 0.0015);
   clampView();
   view.cx = gx - (sx - VW / 2) / view.s; view.cy = gy - (sy - VH / 2) / view.s;
-  requestDraw();
+  gestureDraw(true);
 }, {passive: false});
 
 // ---------- readouts ----------
