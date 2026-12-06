@@ -10,7 +10,7 @@ let META = null, STRUCT = [];
 let ENC = null, KEY = null; // ENC = contents of data/key.json when the data is encrypted
 const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u))), unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const PLAIN_SET = new Set(['data/v3/bottom.webp', 'data/v3/bottom_sat.webp']); // satellite seabed colours: published without encryption (user's choice, 2026-11-05)
-const PLAIN_DATA = {has: p => PLAIN_SET.has(p) || p.startsWith('data/v3/n/')}; // north strip (satellite + GSI photo, 2026-11-29): also plain
+const PLAIN_DATA = {has: p => PLAIN_SET.has(p) || p.startsWith('data/v3/n/') || p === 'data/v3/coast.json.gz'}; // coast: OpenStreetMap coastline (open data) // north strip (satellite + GSI photo, 2026-11-29): also plain
 const dataURL = p => ENC && !PLAIN_DATA.has(p) ? p + '.enc' : p;
 async function deriveKey(pass) {
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
@@ -118,10 +118,21 @@ async function decode(url) {
 // background map under the depth colours (basemap.js): 0 = none, 1 = aerial photo, 2 = GSI standard map.
 // With a background, land / structures / the blocky coastline are left transparent so the photo or map shows there.
 const BGM = {mode: 0, op: 0.55};
+// coastline from OpenStreetMap land polygons (a few metres, matches the aerial photo): drawn as a vector over the depth colours
+// instead of the 10 / 20 m grid's staircase. Path in grid metres, filled with nonzero (outer rings CCW, holes CW).
+let COAST = null;
+async function loadCoast() {
+  try {
+    const blob = await getData('data/v3/coast.json.gz');
+    const polys = JSON.parse(await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text()), P = new Path2D();
+    for (const rings of polys) for (const o of rings) { let x = o[0], y = o[1]; P.moveTo(x, y); for (let i = 2; i < o.length; i += 2) { x += o[i]; y += o[i + 1]; P.lineTo(x, y); } P.closePath(); }
+    COAST = P; repaintTiles();
+  } catch (e) { /* not cached / offline: keep the grid's own land */ }
+}
 try { const b = JSON.parse(localStorage.getItem('bgm') || 'null'); if (b) Object.assign(BGM, b); } catch (e) {}
 // render a decoded tile to a canvas: depth colours, contours, land, coastline
 function paint(T, ivs) {
-  const clear = BGM.mode > 0;
+  const clear = BGM.mode > 0 || !!COAST;
   const {w, h, D, E} = T, c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d'), im = g.createImageData(w, h), o = im.data;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -246,13 +257,13 @@ function draw() {
   const [gx0, gy0] = s2g(0, 0), [gx1, gy1] = s2g(VW, VH), span = META.ch * META.st;
   // with a background map the depth tiles go to a layer of their own: a finer tile replaces the coarser one under it
   // (clear, then draw), and the whole layer is laid over the photo / map at the chosen strength
-  const bg = BGM.mode > 0 && typeof drawBasemap === 'function', g = bg ? depthLayer() : ctx;
+  const bg = BGM.mode > 0 && typeof drawBasemap === 'function', layered = bg || !!COAST, g = layered ? depthLayer() : ctx;
   if (bg) drawBasemap(gx0, gy0, gx1, gy1);
   const blit = t => {
     if (t.state !== 'ok') return;
     const [x, y] = g2s(t.gx0, t.gy0), px = t.res * view.s;
     g.imageSmoothingEnabled = px < 3;
-    if (bg) { const X = Math.round(x), Y = Math.round(y), R = Math.round(x + t.T.w * px), B = Math.round(y + t.T.h * px); g.clearRect(X, Y, R - X, B - Y); g.drawImage(t.img, X, Y, R - X, B - Y); }
+    if (layered) { const X = Math.round(x), Y = Math.round(y), R = Math.round(x + t.T.w * px), B = Math.round(y + t.T.h * px); g.clearRect(X, Y, R - X, B - Y); g.drawImage(t.img, X, Y, R - X, B - Y); }
     else g.drawImage(t.img, x, y, t.T.w * px, t.T.h * px);
   };
   blit(want('base', 0));
@@ -268,6 +279,16 @@ function draw() {
   }
   cvis.forEach(blit); hvis.forEach(blit);
   if (bg && BGM.op > 0) { ctx.save(); ctx.globalAlpha = BGM.op; ctx.drawImage(g.canvas, 0, 0); ctx.restore(); }
+  if (!bg && COAST) {
+    // grid cells the 10 / 20 m data calls land but the coastline puts in the sea: shallowest colour under the depth layer
+    const [ax, ay] = g2s(0, 0), [bx, by] = g2s(META.nx * META.st, META.ny * META.st);
+    ctx.fillStyle = 'rgb(196,238,232)'; ctx.fillRect(ax, ay, bx - ax, by - ay);
+    ctx.drawImage(g.canvas, 0, 0);
+    ctx.save(); ctx.setTransform(view.s, 0, 0, view.s, VW / 2 - view.cx * view.s, VH / 2 - view.cy * view.s);
+    ctx.fillStyle = 'rgb(228,216,180)'; ctx.fill(COAST);
+    ctx.strokeStyle = 'rgb(95,85,65)'; ctx.lineWidth = Math.max(1, 1.2 * dpr) / view.s; ctx.lineJoin = 'round'; ctx.stroke(COAST);
+    ctx.restore();
+  }
   if (typeof drawBottom === 'function') drawBottom();
   if (typeof drawLand === 'function') drawLand();
   // harbour structures (OpenStreetMap)
@@ -414,7 +435,7 @@ function onPosError(err) {
 function dataFiles() {
   if (!META) return [];
   return [...(ENC ? ['data/key.json'] : []), ...['data/meta.json', 'data/base.png', 'data/struct.json',
-    ...['tex.jpg', 'bottom.webp', 'bottom_sat.webp', 'port.webp', 'drape.webp', 'bld.json', 'land.json', 'benthic.webp', 'benthic_vec.json.gz','trees.webp','bridges.json','structs.json','estuary.json','furn.json','wetland.webp', 'photo/idx.json', 'n/tex.jpg', 'n/drape.webp', 'n/photo_idx.json', 'n/photo/lo_9_-1.webp', 'n/photo/lo_10_-1.webp', 'n/photo/lo_11_-1.webp', 'photo/lo_9_0.webp', 'photo/lo_10_0.webp', 'photo/lo_11_0.webp', 'photo/lo_9_1.webp', 'photo/lo_10_1.webp', 'photo/lo_11_1.webp', 'photo/lo_9_2.webp', 'photo/lo_10_2.webp', 'photo/lo_7_3.webp', 'photo/lo_8_3.webp', 'photo/lo_9_3.webp', 'photo/lo_10_3.webp', 'photo/lo_2_4.webp', 'photo/lo_3_4.webp', 'photo/lo_6_4.webp', 'photo/lo_7_4.webp', 'photo/lo_8_4.webp', 'photo/lo_9_4.webp', 'photo/lo_2_5.webp', 'photo/lo_3_5.webp', 'photo/lo_4_5.webp', 'photo/lo_5_5.webp', 'photo/lo_6_5.webp', 'photo/lo_7_5.webp', 'photo/lo_8_5.webp', 'photo/lo_9_5.webp', 'photo/lo_0_6.webp', 'photo/lo_1_6.webp', 'photo/lo_2_6.webp', 'photo/lo_3_6.webp', 'photo/lo_4_6.webp', 'photo/lo_5_6.webp', 'photo/lo_6_6.webp', 'photo/lo_7_6.webp', 'photo/lo_8_6.webp', 'photo/lo_0_7.webp', 'photo/lo_1_7.webp', 'photo/lo_2_7.webp', 'photo/lo_3_7.webp', 'photo/lo_7_7.webp', 'photo/lo_8_7.webp', 'photo/lo_1_8.webp', 'photo/lo_2_8.webp', 'photo/lo_3_8.webp', 'photo/lo_7_8.webp', 'photo/lo_8_8.webp', 'photo/lo_2_9.webp', 'photo/lo_3_9.webp', 'photo/lo_7_9.webp', 'photo/lo_8_9.webp', 'photo/lo_0_10.webp', 'photo/lo_1_10.webp', 'photo/lo_2_10.webp', 'photo/lo_3_10.webp', 'photo/lo_4_10.webp', 'photo/lo_5_10.webp', 'photo/lo_6_10.webp', 'photo/lo_7_10.webp', 'photo/lo_8_10.webp', 'photo/lo_0_11.webp', 'photo/lo_1_11.webp', 'photo/lo_2_11.webp', 'photo/lo_3_11.webp', 'photo/lo_4_11.webp', 'photo/lo_5_11.webp', 'photo/lo_6_11.webp', 'photo/lo_7_11.webp', 'photo/lo_8_11.webp', 'photo/lo_0_12.webp', 'photo/lo_1_12.webp', 'photo/lo_2_12.webp', 'photo/lo_3_12.webp', 'photo/lo_3_13.webp', 'photo/lo_3_14.webp', 'photo/hi_25_29.webp', 'photo/hi_26_29.webp', 'photo/hi_27_29.webp', 'photo/hi_28_29.webp', 'photo/hi_29_29.webp', 'photo/hi_25_30.webp', 'photo/hi_26_30.webp', 'photo/hi_27_30.webp', 'photo/hi_28_30.webp', 'photo/hi_29_30.webp', 'photo/hi_25_31.webp', 'photo/hi_26_31.webp', 'photo/hi_27_31.webp', 'photo/hi_28_31.webp', 'photo/hi_29_31.webp', 'photo/hi_25_32.webp', 'photo/hi_26_32.webp', 'photo/hi_27_32.webp', 'photo/hi_28_32.webp', 'photo/hi_29_32.webp', 'photo/hi_12_20.webp', 'photo/hi_13_20.webp', 'photo/hi_14_20.webp', 'photo/hi_12_21.webp', 'photo/hi_13_21.webp', 'photo/hi_14_21.webp', 'photo/hi_12_22.webp', 'photo/hi_13_22.webp', 'photo/hi_14_22.webp', 'photo/hi_12_23.webp', 'photo/hi_13_23.webp', 'photo/hi_14_23.webp', 'photo/hi_12_29.webp', 'photo/hi_13_29.webp', 'photo/hi_14_29.webp', 'photo/hi_12_30.webp', 'photo/hi_13_30.webp', 'photo/hi_14_30.webp', 'photo/hi_12_31.webp', 'photo/hi_13_31.webp', 'photo/hi_14_31.webp', 'photo/hi_12_32.webp', 'photo/hi_13_32.webp', 'photo/hi_14_32.webp', 'photo/hi_12_38.webp', 'photo/hi_13_38.webp', 'photo/hi_14_38.webp', 'photo/hi_15_38.webp', 'photo/hi_16_38.webp', 'photo/hi_17_38.webp', 'photo/hi_12_39.webp', 'photo/hi_13_39.webp', 'photo/hi_14_39.webp', 'photo/hi_15_39.webp', 'photo/hi_16_39.webp', 'photo/hi_17_39.webp', 'photo/hi_12_40.webp', 'photo/hi_13_40.webp', 'photo/hi_14_40.webp', 'photo/hi_15_40.webp', 'photo/hi_16_40.webp', 'photo/hi_17_40.webp', 'photo/hi_12_41.webp', 'photo/hi_13_41.webp', 'photo/hi_14_41.webp', 'photo/hi_15_41.webp', 'photo/hi_16_41.webp', 'photo/hi_17_41.webp', 'photo/hi_12_42.webp', 'photo/hi_13_42.webp', 'photo/hi_14_42.webp', 'photo/hi_15_42.webp', 'photo/hi_16_42.webp', 'photo/hi_17_42.webp', 'photo/hi_28_34.webp', 'photo/hi_29_34.webp', 'photo/hi_27_35.webp', 'photo/hi_28_35.webp', 'photo/hi_29_35.webp', 'photo/hi_27_36.webp', 'photo/hi_28_36.webp', 'photo/hi_29_36.webp', 'photo/hi_27_37.webp', 'photo/hi_28_37.webp', 'photo/hi_29_37.webp', 'photo/hi_27_38.webp', 'photo/hi_28_38.webp', 'photo/hi_29_38.webp'].map(f => 'data/v3/' + f),
+    ...['coast.json.gz', 'tex.jpg', 'bottom.webp', 'bottom_sat.webp', 'port.webp', 'drape.webp', 'bld.json', 'land.json', 'benthic.webp', 'benthic_vec.json.gz','trees.webp','bridges.json','structs.json','estuary.json','furn.json','wetland.webp', 'photo/idx.json', 'n/tex.jpg', 'n/drape.webp', 'n/photo_idx.json', 'n/photo/lo_9_-1.webp', 'n/photo/lo_10_-1.webp', 'n/photo/lo_11_-1.webp', 'photo/lo_9_0.webp', 'photo/lo_10_0.webp', 'photo/lo_11_0.webp', 'photo/lo_9_1.webp', 'photo/lo_10_1.webp', 'photo/lo_11_1.webp', 'photo/lo_9_2.webp', 'photo/lo_10_2.webp', 'photo/lo_7_3.webp', 'photo/lo_8_3.webp', 'photo/lo_9_3.webp', 'photo/lo_10_3.webp', 'photo/lo_2_4.webp', 'photo/lo_3_4.webp', 'photo/lo_6_4.webp', 'photo/lo_7_4.webp', 'photo/lo_8_4.webp', 'photo/lo_9_4.webp', 'photo/lo_2_5.webp', 'photo/lo_3_5.webp', 'photo/lo_4_5.webp', 'photo/lo_5_5.webp', 'photo/lo_6_5.webp', 'photo/lo_7_5.webp', 'photo/lo_8_5.webp', 'photo/lo_9_5.webp', 'photo/lo_0_6.webp', 'photo/lo_1_6.webp', 'photo/lo_2_6.webp', 'photo/lo_3_6.webp', 'photo/lo_4_6.webp', 'photo/lo_5_6.webp', 'photo/lo_6_6.webp', 'photo/lo_7_6.webp', 'photo/lo_8_6.webp', 'photo/lo_0_7.webp', 'photo/lo_1_7.webp', 'photo/lo_2_7.webp', 'photo/lo_3_7.webp', 'photo/lo_7_7.webp', 'photo/lo_8_7.webp', 'photo/lo_1_8.webp', 'photo/lo_2_8.webp', 'photo/lo_3_8.webp', 'photo/lo_7_8.webp', 'photo/lo_8_8.webp', 'photo/lo_2_9.webp', 'photo/lo_3_9.webp', 'photo/lo_7_9.webp', 'photo/lo_8_9.webp', 'photo/lo_0_10.webp', 'photo/lo_1_10.webp', 'photo/lo_2_10.webp', 'photo/lo_3_10.webp', 'photo/lo_4_10.webp', 'photo/lo_5_10.webp', 'photo/lo_6_10.webp', 'photo/lo_7_10.webp', 'photo/lo_8_10.webp', 'photo/lo_0_11.webp', 'photo/lo_1_11.webp', 'photo/lo_2_11.webp', 'photo/lo_3_11.webp', 'photo/lo_4_11.webp', 'photo/lo_5_11.webp', 'photo/lo_6_11.webp', 'photo/lo_7_11.webp', 'photo/lo_8_11.webp', 'photo/lo_0_12.webp', 'photo/lo_1_12.webp', 'photo/lo_2_12.webp', 'photo/lo_3_12.webp', 'photo/lo_3_13.webp', 'photo/lo_3_14.webp', 'photo/hi_25_29.webp', 'photo/hi_26_29.webp', 'photo/hi_27_29.webp', 'photo/hi_28_29.webp', 'photo/hi_29_29.webp', 'photo/hi_25_30.webp', 'photo/hi_26_30.webp', 'photo/hi_27_30.webp', 'photo/hi_28_30.webp', 'photo/hi_29_30.webp', 'photo/hi_25_31.webp', 'photo/hi_26_31.webp', 'photo/hi_27_31.webp', 'photo/hi_28_31.webp', 'photo/hi_29_31.webp', 'photo/hi_25_32.webp', 'photo/hi_26_32.webp', 'photo/hi_27_32.webp', 'photo/hi_28_32.webp', 'photo/hi_29_32.webp', 'photo/hi_12_20.webp', 'photo/hi_13_20.webp', 'photo/hi_14_20.webp', 'photo/hi_12_21.webp', 'photo/hi_13_21.webp', 'photo/hi_14_21.webp', 'photo/hi_12_22.webp', 'photo/hi_13_22.webp', 'photo/hi_14_22.webp', 'photo/hi_12_23.webp', 'photo/hi_13_23.webp', 'photo/hi_14_23.webp', 'photo/hi_12_29.webp', 'photo/hi_13_29.webp', 'photo/hi_14_29.webp', 'photo/hi_12_30.webp', 'photo/hi_13_30.webp', 'photo/hi_14_30.webp', 'photo/hi_12_31.webp', 'photo/hi_13_31.webp', 'photo/hi_14_31.webp', 'photo/hi_12_32.webp', 'photo/hi_13_32.webp', 'photo/hi_14_32.webp', 'photo/hi_12_38.webp', 'photo/hi_13_38.webp', 'photo/hi_14_38.webp', 'photo/hi_15_38.webp', 'photo/hi_16_38.webp', 'photo/hi_17_38.webp', 'photo/hi_12_39.webp', 'photo/hi_13_39.webp', 'photo/hi_14_39.webp', 'photo/hi_15_39.webp', 'photo/hi_16_39.webp', 'photo/hi_17_39.webp', 'photo/hi_12_40.webp', 'photo/hi_13_40.webp', 'photo/hi_14_40.webp', 'photo/hi_15_40.webp', 'photo/hi_16_40.webp', 'photo/hi_17_40.webp', 'photo/hi_12_41.webp', 'photo/hi_13_41.webp', 'photo/hi_14_41.webp', 'photo/hi_15_41.webp', 'photo/hi_16_41.webp', 'photo/hi_17_41.webp', 'photo/hi_12_42.webp', 'photo/hi_13_42.webp', 'photo/hi_14_42.webp', 'photo/hi_15_42.webp', 'photo/hi_16_42.webp', 'photo/hi_17_42.webp', 'photo/hi_28_34.webp', 'photo/hi_29_34.webp', 'photo/hi_27_35.webp', 'photo/hi_28_35.webp', 'photo/hi_29_35.webp', 'photo/hi_27_36.webp', 'photo/hi_28_36.webp', 'photo/hi_29_36.webp', 'photo/hi_27_37.webp', 'photo/hi_28_37.webp', 'photo/hi_29_37.webp', 'photo/hi_27_38.webp', 'photo/hi_28_38.webp', 'photo/hi_29_38.webp'].map(f => 'data/v3/' + f),
     ...META.chunks.map(([i, j]) => `data/c/${i}_${j}.png`), ...META.hr.chunks.map(([i, j]) => `data/h/${i}_${j}.png`)].map(dataURL)];
 }
 const fmtMB = b => (b / 1048576).toFixed(1) + ' MB';
@@ -538,6 +559,7 @@ addEventListener('resize', resize);
     }
     CSET = new Set(META.chunks.map(([i, j]) => i + '_' + j)); HSET = new Set(META.hr.chunks.map(([i, j]) => i + '_' + j));
   } catch (e) { $('gps').textContent = 'データを読み込めません。電波のある所で一度開いてください。'; return; }
+  loadCoast();
   getData('data/struct.json').then(b => b.text()).then(t => JSON.parse(t)).then(s => { STRUCT = s; requestDraw(); }).catch(() => {});
   fitAll();
   try { const v = JSON.parse(localStorage.getItem('view') || 'null'); if (v && v.s) Object.assign(view, v); } catch (e) {}
