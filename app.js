@@ -115,8 +115,13 @@ async function decode(url) {
   return {w, h, D, E};
 }
 
+// background map under the depth colours (basemap.js): 0 = none, 1 = aerial photo, 2 = GSI standard map.
+// With a background, land / structures / the blocky coastline are left transparent so the photo or map shows there.
+const BGM = {mode: 0, op: 0.55};
+try { const b = JSON.parse(localStorage.getItem('bgm') || 'null'); if (b) Object.assign(BGM, b); } catch (e) {}
 // render a decoded tile to a canvas: depth colours, contours, land, coastline
 function paint(T, ivs) {
+  const clear = BGM.mode > 0;
   const {w, h, D, E} = T, c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d'), im = g.createImageData(w, h), o = im.data;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -138,6 +143,7 @@ function paint(T, ivs) {
         if (Math.floor(d / iv) !== Math.floor(e / iv)) { edge = Math.max(edge, 3 - lv); break; }
       }
     }
+    if (clear && (d < 0 || edge === 9)) { o[k + 3] = 0; continue; }
     if (edge === 9) { r = 95; gg = 85; b = 65; }
     else if (edge) {
       const deep = d > 25, f = [0, .14, .26, .42][edge];
@@ -222,6 +228,13 @@ function clampView() {
 }
 function fitAll() { const W = META.nx * META.st, H = META.ny * META.st; view.cx = W / 2; view.cy = H / 2; view.s = Math.min(VW / W, VH / H) * 0.95; }
 let drawReq = false, paused2d = false; // paused while the 3D view is open
+let layerCv = null;
+function depthLayer() {
+  if (!layerCv) layerCv = document.createElement('canvas');
+  if (layerCv.width !== VW || layerCv.height !== VH) { layerCv.width = VW; layerCv.height = VH; }
+  const g = layerCv.getContext('2d'); g.clearRect(0, 0, VW, VH); return g;
+}
+function repaintTiles() { for (const t of tiles.values()) if (t.state === 'ok' && t.T) t.img = paint(t.T, t.ivs); requestDraw(); }
 function requestDraw() { if (!drawReq) { drawReq = true; requestAnimationFrame(draw); } }
 
 function draw() {
@@ -231,11 +244,16 @@ function draw() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#0a1640'; ctx.fillRect(0, 0, VW, VH);
   const [gx0, gy0] = s2g(0, 0), [gx1, gy1] = s2g(VW, VH), span = META.ch * META.st;
+  // with a background map the depth tiles go to a layer of their own: a finer tile replaces the coarser one under it
+  // (clear, then draw), and the whole layer is laid over the photo / map at the chosen strength
+  const bg = BGM.mode > 0 && typeof drawBasemap === 'function', g = bg ? depthLayer() : ctx;
+  if (bg) drawBasemap(gx0, gy0, gx1, gy1);
   const blit = t => {
     if (t.state !== 'ok') return;
     const [x, y] = g2s(t.gx0, t.gy0), px = t.res * view.s;
-    ctx.imageSmoothingEnabled = px < 3;
-    ctx.drawImage(t.img, x, y, t.T.w * px, t.T.h * px);
+    g.imageSmoothingEnabled = px < 3;
+    if (bg) { const X = Math.round(x), Y = Math.round(y), R = Math.round(x + t.T.w * px), B = Math.round(y + t.T.h * px); g.clearRect(X, Y, R - X, B - Y); g.drawImage(t.img, X, Y, R - X, B - Y); }
+    else g.drawImage(t.img, x, y, t.T.w * px, t.T.h * px);
   };
   blit(want('base', 0));
   const cvis = [], hvis = [];
@@ -249,10 +267,11 @@ function draw() {
       }
   }
   cvis.forEach(blit); hvis.forEach(blit);
+  if (bg && BGM.op > 0) { ctx.save(); ctx.globalAlpha = BGM.op; ctx.drawImage(g.canvas, 0, 0); ctx.restore(); }
   if (typeof drawBottom === 'function') drawBottom();
   if (typeof drawLand === 'function') drawLand();
   // harbour structures (OpenStreetMap)
-  if (view.s * META.st >= 0.3) {
+  if (view.s * META.st >= 0.3 && !bg) { // the photo / map already shows the real piers
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (const st of STRUCT) {
       ctx.strokeStyle = st.t === 'bridge' ? '#e59a4c' : '#8c8c8c';

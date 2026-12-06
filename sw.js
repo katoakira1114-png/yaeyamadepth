@@ -1,9 +1,9 @@
 // Service Worker: app shell is precached; depth data lives in its own cache,
 // filled by the page's download button (and by any tile fetched while online).
-const SHELL = 'shell-v61';
+const SHELL = 'shell-v62';
 const OTA = 'ota'; // files downloaded by the in-app update button; they win over the packaged ones
 const DATA = 'yaeyama-data-v1';
-const SHELL_FILES = ['./', 'index.html', 'native.js', 'app.js', 'extras.js', 'fishmap.js', 'capture.js', 'walk3d.js', 'view3d.js', 'layers3d.js', 'lib/three.module.min.js', 'lib/OrbitControls.js',
+const SHELL_FILES = ['./', 'index.html', 'native.js', 'app.js', 'extras.js', 'basemap.js', 'fishmap.js', 'capture.js', 'walk3d.js', 'view3d.js', 'layers3d.js', 'lib/three.module.min.js', 'lib/OrbitControls.js',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -15,7 +15,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k !== SHELL && k !== DATA && k !== OTA && k !== 'ota-stage') await caches.delete(k);
+    for (const k of await caches.keys()) if (k !== SHELL && k !== DATA && k !== OTA && k !== 'ota-stage' && k !== 'gsi-tiles' && k !== 'gsi-saved') await caches.delete(k);
     await self.clients.claim();
   })());
 });
