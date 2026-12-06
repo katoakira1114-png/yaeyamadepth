@@ -458,7 +458,7 @@ export function photoOverlays(src, cx, cy) {
 }
 
 // ---- for the walk / VR mode (walkvr.js): the raw layers and the aerial photo window as a readable canvas ----
-export const raw = () => ({benV, wetI, treeImg, sat, GX0, GY0});
+export const raw = () => ({benV, wetI, treeImg, sat, land, GX0, GY0});
 // photo window around (cx, cy), drawn on a canvas of its own (the 3D view's window stays as it is):
 // {tex, canvas, E (half width, m), res (m/px), ready (promise: every tile drawn)}
 export function photoWindow(kind, cx, cy) {

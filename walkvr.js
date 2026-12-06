@@ -24,7 +24,7 @@ const SEA_COL = [[150, 120, 92], [118, 108, 98], [226, 214, 176], [196, 178, 146
 let A = null, L = null, root = null, renderer, scene, cam, dolly, avatar, water, sky, sun, hemi;
 let ox = 0, oy = 0;        // scene origin in grid metres (scene x = gx - ox, z = gy - oy)
 let pos = new THREE.Vector3(), yaw = 0, pitch = -0.1, firstPerson = false, run = false, tide = Z0, imgFix = true;
-let capInfo = null, capMesh = null, src = 0; // src: 0 all, 1 measured only, 2 generated tinted
+let capInfo = null, capMesh = null, src = 0, intertidal = true, farSurf = []; // src: 0 all, 1 measured only, 2 generated tinted
 let tiles = new Map(), queue = [], far = null, extras = null, coast = null, photo = {lo: null, hi: null}, phMat = [];
 let running = false, last = 0, walkPhase = 0, joy = {x: 0, y: 0}, keys = new Set(), vert = 0, hudT = 0, busy = false;
 const $ = id => document.getElementById(id);
@@ -206,6 +206,35 @@ function photoClasses(ph, hgt, model) {
   }
   return out;
 }
+// White water in the aerial photo: near-white, unsaturated pixels over the sea. On a shallow reef that is where the
+// waves break, i.e. the reef crest / reef flat that dries at low tide. It is only believed where the chart is shallow
+// and the Allen Coral Atlas says reef / rock / rubble (or has no data and the chart is very shallow).
+// The aerial photo covers the island and the near shore; farther out the 20 m satellite seabed image is used
+// (the surf line on the outer reef shows there as a row of white pixels).
+function whiteFlags(ph, w, x0, y0, sc) {
+  const S = L && L.raw().sat, m = new Float32Array(w * w); let any = 0;
+  for (let i = 0; i < w * w; i++) {
+    let r, g, b, lim, sp;
+    if (ph && ph[i * 4 + 3] > 128) { r = ph[i * 4]; g = ph[i * 4 + 1]; b = ph[i * 4 + 2]; lim = 172; sp = 58; }
+    else if (S) { const sx = Math.floor((x0 + (i % w + 0.5) * sc) / 20), sy = Math.floor((y0 + (Math.floor(i / w) + 0.5) * sc) / 20); if (sx < 0 || sy < 0 || sx >= S.w || sy >= S.h) continue; const q = (sy * S.w + sx) * 4; if (S.d[q + 3] < 128) continue; r = S.d[q]; g = S.d[q + 1]; b = S.d[q + 2]; lim = 140; sp = 45; }
+    else continue;
+    const mn = Math.min(r, g, b); if (mn > lim && Math.max(r, g, b) - mn < sp && r + g + b > lim * 3 + 60) { m[i] = 1; any++; }
+  }
+  return any ? m : null;
+}
+// sd: signed distance to the OSM coast at the same pixels (sea < 0), to leave the beach swash out
+function surfGate(m, w, hAt, aca, r1, r2, sd) {
+  boxBlur(m, w, r1);
+  for (let i = 0; i < w * w; i++) {
+    const d = Z0 - hAt(i), a = aca[i], reef = a === 0 || a === 1 || a === 3;
+    const ok = d > -0.5 && (!sd || !(sd[i] > -15)) && ((reef && d < 5) || (a === 6 && d < 1.5));
+    const t = Math.min(1, Math.max(0, (m[i] - 0.06) / 0.19)); m[i] = ok ? t * t * (3 - 2 * t) : 0;
+  }
+  boxBlur(m, w, r2);
+  return m;
+}
+// height of a drying reef: 0.3–0.6 m above chart datum (dry at spring low tide, awash at mid tide), with a rough top
+const surfH = (h, s, gx, gy) => h + (Math.max(h, 0.3 + 0.3 * s + (ridged(gx / 6, gy / 6, 3) - 0.5) * 0.35) - h) * s;
 // box blur of the one-hot class weights (radius r) with an integral image per class
 function blurClasses(cls, pc, r) {
   const n = WW * WW, W = new Float32Array(n * NC);
@@ -249,6 +278,122 @@ function detail(c, gx, gy) {
   }
 }
 
+// ---------- roads: OpenStreetMap centrelines (land.json, layers3d); width, paving and markings are assumed per class ----------
+// class 0 main road, 1 secondary, 2 tertiary, 3 residential / unclassified, 4 other (service, track…)
+const ROAD_HW = [4.5, 3.6, 3.0, 2.4, 1.6]; // half widths (m)
+const RCELL = 128;
+let roadIdx = null;
+function roadIndex() {
+  if (roadIdx) return roadIdx;
+  const land = L && L.raw && L.raw().land; if (!land || !land.roads) return null;
+  roadIdx = new Map(); let id = 0;
+  for (const [k, o] of land.roads) {
+    const p = [o[0], o[1]]; let x = o[0], y = o[1];
+    for (let i = 2; i < o.length; i += 2) { x += o[i]; y += o[i + 1]; const n = p.length; if (Math.abs(x - p[n - 2]) + Math.abs(y - p[n - 1]) > 0.05) p.push(x, y); }
+    const n = p.length / 2; if (n < 2) continue;
+    const sx = new Float32Array(n - 1), sy = new Float32Array(n - 1), sl = new Float32Array(n - 1), mx = new Float32Array(n), my = new Float32Array(n), cum = new Float32Array(n);
+    for (let i = 0; i < n - 1; i++) { const dx = p[2 * i + 2] - p[2 * i], dy = p[2 * i + 3] - p[2 * i + 1], l = Math.hypot(dx, dy); sx[i] = -dy / l; sy[i] = dx / l; sl[i] = l; cum[i + 1] = cum[i] + l; }
+    for (let i = 0; i < n; i++) { // mitred left normal at each vertex
+      const a = Math.max(0, i - 1), b = Math.min(n - 2, i); let ax = sx[a] + sx[b], ay = sy[a] + sy[b]; const l = Math.hypot(ax, ay) || 1; ax /= l; ay /= l;
+      const s = 1 / Math.max(0.5, ax * sx[b] + ay * sy[b]); mx[i] = ax * s; my[i] = ay * s;
+    }
+    const R = {id: id++, k, hw: ROAD_HW[k] ?? 1.6, p, n, sx, sy, sl, mx, my, cum, len: cum[n - 1]};
+    for (let s = 0; s < n - 1; s++) {
+      const e = R.hw + 4, x0 = Math.floor((Math.min(p[2 * s], p[2 * s + 2]) - e) / RCELL), x1 = Math.floor((Math.max(p[2 * s], p[2 * s + 2]) + e) / RCELL);
+      const y0 = Math.floor((Math.min(p[2 * s + 1], p[2 * s + 3]) - e) / RCELL), y1 = Math.floor((Math.max(p[2 * s + 1], p[2 * s + 3]) + e) / RCELL);
+      for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) { const key = cx + ',' + cy; let c = roadIdx.get(key); if (!c) roadIdx.set(key, c = []); c.push([R, s]); }
+    }
+  }
+  return roadIdx;
+}
+function roadSegs(gx0, gy0) { // road segments that touch the tile (with a margin)
+  const I = roadIndex(); if (!I) return [];
+  const out = [], seen = new Set(), m = 8;
+  for (let cy = Math.floor((gy0 - m) / RCELL); cy <= Math.floor((gy0 + TS + m) / RCELL); cy++) for (let cx = Math.floor((gx0 - m) / RCELL); cx <= Math.floor((gx0 + TS + m) / RCELL); cx++) {
+    for (const rs of I.get(cx + ',' + cy) || []) { const key = rs[0].id * 65536 + rs[1]; if (seen.has(key)) continue; seen.add(key);
+      const [R, s] = rs, p = R.p, e = R.hw + m; if (Math.max(p[2 * s], p[2 * s + 2]) < gx0 - e || Math.min(p[2 * s], p[2 * s + 2]) > gx0 + TS + e || Math.max(p[2 * s + 1], p[2 * s + 3]) < gy0 - e || Math.min(p[2 * s + 1], p[2 * s + 3]) > gy0 + TS + e) continue;
+      out.push(rs); }
+  }
+  return out;
+}
+// clearance to the nearest road edge at each 1 m vertex of the tile (negative = on the road)
+function roadDist(segs, gx0, gy0) {
+  const RD = new Float32Array(N1 * N1).fill(99);
+  for (const [R, s] of segs) {
+    const p = R.p, ax = p[2 * s], ay = p[2 * s + 1], dx = p[2 * s + 2] - ax, dy = p[2 * s + 3] - ay, l2 = dx * dx + dy * dy, e = R.hw + 4;
+    const i0 = Math.max(0, Math.floor(Math.min(ax, ax + dx) - e - gx0)), i1 = Math.min(TS, Math.ceil(Math.max(ax, ax + dx) + e - gx0));
+    const j0 = Math.max(0, Math.floor(Math.min(ay, ay + dy) - e - gy0)), j1 = Math.min(TS, Math.ceil(Math.max(ay, ay + dy) + e - gy0));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const px = gx0 + i - ax, py = gy0 + j - ay, t = Math.min(1, Math.max(0, (px * dx + py * dy) / l2)), d = Math.hypot(px - t * dx, py - t * dy) - R.hw, v = j * N1 + i;
+      if (d < RD[v]) RD[v] = d;
+    }
+  }
+  return RD;
+}
+// road surface ribbons (left edge, centre, right edge per row, a row every ≤2 m), clipped to the tile so tiles meet exactly
+function buildRoads(segs, gx0, gy0, H) {
+  const P = [], RU = [], RA = [], idx = [];
+  const hAt = (gx, gy) => { const lx = Math.min(TS, Math.max(0, gx - gx0)), lz = Math.min(TS, Math.max(0, gy - gy0)), i = Math.min(TS - 1, Math.floor(lx)), j = Math.min(TS - 1, Math.floor(lz)), fx = lx - i, fz = lz - j;
+    return (H[j * N1 + i] * (1 - fx) + H[j * N1 + i + 1] * fx) * (1 - fz) + (H[(j + 1) * N1 + i] * (1 - fx) + H[(j + 1) * N1 + i + 1] * fx) * fz; };
+  for (const [R, s] of segs) {
+    const p = R.p, ax = p[2 * s], ay = p[2 * s + 1], dx = p[2 * s + 2] - ax, dy = p[2 * s + 3] - ay;
+    let t0 = 0, t1 = 1; // Liang–Barsky clip to the tile square
+    for (const [q, r] of [[-dx, ax - gx0], [dx, gx0 + TS - ax], [-dy, ay - gy0], [dy, gy0 + TS - ay]]) {
+      if (q === 0) { if (r < 0) { t0 = 2; break; } continue; }
+      const t = r / q; if (q < 0) { if (t > t0) t0 = t; } else if (t < t1) t1 = t;
+    }
+    if (t1 - t0 < 1e-4) continue;
+    const steps = Math.max(1, Math.ceil(R.sl[s] * (t1 - t0) / 2)), base = P.length / 3; let ok = true;
+    for (let q = 0; q <= steps; q++) {
+      const t = t0 + (t1 - t0) * q / steps, cx = ax + dx * t, cy = ay + dy * t, nx = R.mx[s] * (1 - t) + R.mx[s + 1] * t, ny = R.my[s] * (1 - t) + R.my[s + 1] * t, a = R.cum[s] + R.sl[s] * t, end = Math.min(a, R.len - a);
+      if (hAt(cx, cy) < Z0 + 0.3) ok = false; // bridges and fords: the map's bridge layer draws those
+      for (const sd of [-1, 0, 1]) { const x = cx + nx * R.hw * sd, y = cy + ny * R.hw * sd; P.push(x - ox, hAt(x, y) + 0.05, y - oy); RU.push(sd * R.hw, a); RA.push(R.k, R.hw, end); }
+    }
+    if (!ok) { P.length = base * 3; RU.length = base * 2; RA.length = base * 3; continue; }
+    for (let q = 0; q < steps; q++) for (let c = 0; c < 2; c++) { const a = base + q * 3 + c, b = a + 1, cc = a + 3, d = cc + 1; idx.push(a, b, cc, b, d, cc); }
+  }
+  if (!idx.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('aRU', new THREE.Float32BufferAttribute(RU, 2)); geo.setAttribute('aRA', new THREE.Float32BufferAttribute(RA, 3));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  if (geo.attributes.normal.getY(0) < 0) { for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; } geo.setIndex(idx); geo.computeVertexNormals(); }
+  return new THREE.Mesh(geo, roadMat());
+}
+let rMat = null;
+const RU_ = {uRa: {value: null}, uRaA: {value: new THREE.Vector3(1, 1, 1)}, uRc: {value: null}, uRcA: {value: new THREE.Vector3(1, 1, 1)}};
+function roadMat() {
+  if (rMat) return rMat;
+  const m = new THREE.MeshLambertMaterial({color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2});
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uTint = U.uTint; Object.assign(sh.uniforms, RU_);
+    sh.vertexShader = 'attribute vec2 aRU;\nattribute vec3 aRA;\nvarying vec2 vRU;\nvarying vec3 vRA;\nvarying vec3 vRW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvRU = aRU; vRA = aRA; vRW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = `varying vec2 vRU;\nvarying vec3 vRA;\nvarying vec3 vRW;\nuniform float uTint;\nuniform sampler2D uRa, uRc;\nuniform vec3 uRaA, uRcA;
+float rh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float rn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(rh(i), rh(i + vec2(1.0, 0.0)), f.x), mix(rh(i + vec2(0.0, 1.0)), rh(i + vec2(1.0, 1.0)), f.x), f.y); }
+float lineAt(float d, float w) { float aa = fwidth(d) + 0.002; return 1.0 - smoothstep(w - aa, w + aa, d); }
+` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      float k = vRA.x, hw = vRA.y, u = vRU.x, a = vRU.y; vec2 wp = vRW.xz;
+      float n1 = rn(wp * 0.6), n2 = rn(wp * 2.7 + 3.1), n3 = rn(wp * 13.0);
+      // paving: worn asphalt (lighter wheel tracks, darker repair patches) on classes 0–3, pale concrete on the small roads
+      vec3 asph = vec3(0.105, 0.105, 0.11) * (0.82 + 0.25 * n1 + 0.12 * n2 + 0.12 * n3);
+      asph *= 1.0 + 0.12 * exp(-pow((abs(u) - hw * 0.45) / 0.6, 2.0));
+      asph *= mix(1.0, 0.75, step(0.8, rn(wp * 0.12 + 7.0)));
+      asph *= texture2D(uRa, wp / 4.0).rgb / uRaA;
+      vec3 conc = vec3(0.36, 0.35, 0.31) * (0.86 + 0.18 * n1 + 0.1 * n3) * texture2D(uRc, wp / 4.0).rgb / uRcA;
+      vec3 c = k > 3.5 ? conc : asph;
+      // markings (Japanese roads): white edge lines on the larger roads, yellow solid centre on main roads, white dashed on 1–2; faded near junctions
+      float fade = smoothstep(hw + 1.0, hw + 6.0, vRA.z) * (0.7 + 0.3 * n2);
+      float edge = k < 2.5 ? lineAt(abs(abs(u) - (hw - 0.45)), 0.075) : 0.0;
+      float cen = k < 2.5 ? lineAt(abs(u), 0.075) * (k < 0.5 ? 1.0 : step(fract(a / 10.0), 0.5)) : 0.0;
+      c = mix(c, vec3(0.72, 0.72, 0.7), edge * fade);
+      c = mix(c, k < 0.5 ? vec3(0.8, 0.42, 0.03) : vec3(0.72, 0.72, 0.7), cen * fade);
+      // dusty, sandy road edges
+      c = mix(c, vec3(0.28, 0.23, 0.16), smoothstep(hw - 0.5, hw, abs(u)) * (0.35 + 0.3 * n2));
+      diffuseColor.rgb = mix(c, vec3(1.0, 0.55, 0.15), 0.35 * uTint);`);
+  };
+  return (rMat = m);
+}
+
 // ---------- one near tile ----------
 function tileKey(ti, tj) { return ti + ',' + tj; }
 function buildTile(ti, tj) {
@@ -275,7 +420,8 @@ function buildTile(ti, tj) {
   const aca = acaRaster(x0, y0);
   const pc = imgFix ? photoClasses(ph0, hb, photoModel(gx0, gy0)) : null;
   const W = blurClasses(aca, pc, 3);
-  const ph = []; // per-vertex: height, class weights for objects
+  const wf = intertidal && whiteFlags(ph0, WW, x0, y0, 1), surf = wf ? surfGate(wf, WW, i => hb[i], aca, 6, 3, sd) : null;
+  const segs = roadSegs(gx0, gy0), RD = roadDist(segs, gx0, gy0);
   const n = N1 * N1, P = new Float32Array(n * 3), C = new Float32Array(n * 3), MW = new Float32Array(n * 8), H = new Float32Array(n), HW = new Float32Array(n), K = new Uint8Array(n), WG = new Float32Array(n * NC);
   for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
     const v = j * N1 + i, gx = gx0 + i, gy = gy0 + j, x = MG + i, y = MG + j, wi = Math.min(WW - 1, y) * WW + Math.min(WW - 1, x);
@@ -284,13 +430,14 @@ function buildTile(ti, tj) {
     const wet = wetAt(gx, gy);
     if (onLand || wet === 1) {
       // land: soft generated bumps; beach strip: sand; mangrove: low mud flat near the tide
-      h += fbm(gx / 9, gy / 9, 3) * (0.35 - 0.2 * sandy[wi]) + fbm(gx / 1.3, gy / 1.3, 2) * 0.04;
+      const rf = Math.min(1, Math.max(0, RD[v] / 2.5)); // roads (and their shoulders) are smooth
+      h += (fbm(gx / 9, gy / 9, 3) * (0.35 - 0.2 * sandy[wi]) + fbm(gx / 1.3, gy / 1.3, 2) * 0.04) * rf;
       const lc = L && L.landColor(gx, gy) || [150, 140, 100], k = 0.9 + fbm(gx / 3, gy / 3, 2) * 0.12;
       [r, g, b] = lc.map(c => c * k);
       let tb = 0; if (sandy[wi] > 0.05 && sd && sd[wi] < 35) { tb = (1 - sd[wi] / 35) * sandy[wi]; r += (236 - r) * tb; g += (224 - g) * tb; b += (188 - b) * tb; }
       MW[v * 8 + 6] = tb; MW[v * 8 + 7] = 1 - tb;
       if (wet === 1) { h = Math.min(Math.max(h, Z0 - 0.4), Z0 + 0.9) + fbm(gx / 2, gy / 2, 2) * 0.1; r = 92; g = 80; b = 60; MW[v * 8 + 5] = 1; MW[v * 8 + 6] = MW[v * 8 + 7] = 0; }
-      K[v] = wet === 1 ? 8 : 7;
+      K[v] = wet === 1 ? 8 : RD[v] < 0.3 ? 10 : 7;
     } else {
       let dsum = 0, cr0 = 0, cg0 = 0, cb0 = 0, best = 6, bw = 0;
       for (let c = 0; c < NC; c++) { const w = W[wi * NC + c]; WG[v * NC + c] = w; if (w < 0.02) continue; dsum += w * detail(c, gx, gy); cr0 += w * SEA_COL[c][0]; cg0 += w * SEA_COL[c][1]; cb0 += w * SEA_COL[c][2]; if (w > bw) { bw = w; best = c; } }
@@ -299,6 +446,7 @@ function buildTile(ti, tj) {
       if (h > Z0 + 0.3) h = Z0 + 0.3 - (h - Z0 - 0.3) * 0.2; // reef tops just break the surface at most
       const k = 0.88 + fbm(gx / 2.5, gy / 2.5, 2) * 0.14 + (best === 0 ? (vnoise(gx * 1.3, gy * 1.3) - 0.5) * 0.25 : 0);
       r = cr0 * k; g = cg0 * k; b = cb0 * k; K[v] = best;
+      if (surf && surf[wi] > 0.02) { h = surfH(h, surf[wi], gx, gy); if (surf[wi] > 0.3) K[v] = 11; }
       const o = wi * NC; MW[v * 8] = W[o + 2] + W[o + 5] + W[o + 6] * 0.5; MW[v * 8 + 1] = W[o]; MW[v * 8 + 2] = W[o + 3]; MW[v * 8 + 3] = W[o + 1] + W[o + 6] * 0.5; MW[v * 8 + 4] = W[o + 4];
     }
     if (capInfo && capInfo.cells.size) { let lo = Infinity; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const c = capInfo.cells.get((gx + a) + ',' + (gy + b)); if (c !== undefined && c < lo) lo = c; } if (lo < Infinity) { h = Math.min(h, lo - 0.25); K[v] = 9; HW[v] = lo + 0.03; } }
@@ -316,8 +464,9 @@ function buildTile(ti, tj) {
   geo.setAttribute('position', new THREE.BufferAttribute(P2, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C2, 3)); const IB = new THREE.InterleavedBuffer(M2, 8); geo.setAttribute('aW0', new THREE.InterleavedBufferAttribute(IB, 4, 0)); geo.setAttribute('aW1', new THREE.InterleavedBufferAttribute(IB, 4, 4));
   geo.setIndex(idx); geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, groundMat());
-  const T = {ti, tj, mesh, H, HW, K, WG, objs: null, grass: null, ring: 99};
-  scene.add(mesh);
+  const road = segs.length ? buildRoads(segs, gx0, gy0, H) : null;
+  const T = {ti, tj, mesh, road, segs, RD, H, HW, K, WG, objs: null, grass: null, ring: 99};
+  scene.add(mesh); if (road) scene.add(road);
   return T;
 }
 const srgb = c => { c = Math.max(0, Math.min(255, c)) / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
@@ -353,9 +502,11 @@ float caus(vec2 p, float t) { vec2 q = p + vec2(sin(p.y * 1.3 + t), cos(p.x * 1.
 #ifdef GEN
       // generated fine detail below the 1 m mesh. Texture tiles (4 m, normalised by their mean colour so the
       // measured colour stays) where they exist, else procedural sand ripples and reef mottling
-      vec2 tu = vW.xz / 4.0;
+      // two samplings of each tile (4 m, and 5.3 m turned by 37°) blended by a slow noise, so the repeat is not seen
+      vec2 tu = vW.xz / 4.0, tu2 = mat2(0.8, -0.6, 0.6, 0.8) * vW.xz / 5.3 + 0.37;
+      float bl = smoothstep(0.3, 0.7, 0.5 + 0.5 * sin(vW.x * 0.071 + sin(vW.z * 0.053) * 2.0) * sin(vW.z * 0.083 + sin(vW.x * 0.047) * 2.0) * 1.6);
       vec3 det = vec3(0.0); float ws = 0.0;
-      ${TEX.map((_, i) => `{ float w = ${i < 4 ? 'vW0' : 'vW1'}.${'xyzw'[i % 4]}; if (w > 0.01) { det += w * texture2D(uX${i}, tu).rgb / uA${i}; ws += w; } }`).join('\n      ')}
+      ${TEX.map((_, i) => `{ float w = ${i < 4 ? 'vW0' : 'vW1'}.${'xyzw'[i % 4]}; if (w > 0.01) { det += w * mix(texture2D(uX${i}, tu).rgb, texture2D(uX${i}, tu2).rgb, bl) / uA${i}; ws += w; } }`).join('\n      ')}
       diffuseColor.rgb *= det + (1.0 - min(ws, 1.0));
       float rp = dot(vW.xz, vec2(0.83, 0.55)) * 7.2 + sin(vW.x * 0.31 + vW.z * 0.17) * 2.0 + sin(vW.z * 0.9 - vW.x * 0.2) * 0.8;
       diffuseColor.rgb *= 1.0 + 0.13 * sin(rp) * vW0.x * uRip;
@@ -379,7 +530,7 @@ async function loadTextures() {
   await Promise.all(TEX.map(async (name, i) => {
     U['uX' + i].value = white;
     try {
-      const r = await fetch('data/v3/gen/' + name + '.png'); if (!r.ok) return;
+      const r = await fetch('data/v3/gen/' + name + '.webp'); if (!r.ok) return;
       const bmp = await createImageBitmap(await r.blob()), c = cvs(64, 64), g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(bmp, 0, 0, 64, 64);
       const d = g.getImageData(0, 0, 64, 64).data, a = [0, 0, 0]; for (let k = 0; k < d.length; k += 4) for (let q = 0; q < 3; q++) a[q] += srgb(d[k + q]);
       U['uA' + i].value.set(...a.map(v => Math.max(0.02, v / 4096)));
@@ -387,7 +538,17 @@ async function loadTextures() {
       U['uX' + i].value = t; any = true; if (name === 'sand') U.uRip.value = 0.3;
     } catch (e) { /* not there: procedural detail only */ }
   }));
+  for (const [name, t, m] of [['asphalt', 'uRa', 'uRaA'], ['concrete_road', 'uRc', 'uRcA']]) { RU_[t].value = white; const r = await genTex(name); if (r) { RU_[t].value = r.t; RU_[m].value.copy(r.mean); any = true; } }
   window.__wvTex = any;
+}
+async function genTex(name) { // a generated seamless tile and its mean (linear) colour, or null
+  try {
+    const r = await fetch('data/v3/gen/' + name + '.webp'); if (!r.ok) return null;
+    const bmp = await createImageBitmap(await r.blob()), c = cvs(64, 64), g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(bmp, 0, 0, 64, 64);
+    const d = g.getImageData(0, 0, 64, 64).data, a = [0, 0, 0]; for (let k = 0; k < d.length; k += 4) for (let q = 0; q < 3; q++) a[q] += srgb(d[k + q]);
+    const t = new THREE.Texture(bmp); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true;
+    return {t, mean: new THREE.Vector3(...a.map(v => Math.max(0.02, v / 4096)))};
+  } catch (e) { return null; }
 }
 function setPhotoUniforms() {
   const blank = blankTex();
@@ -442,10 +603,13 @@ function geos() {
   // land tree
   const tt = new THREE.CylinderGeometry(0.12, 0.18, 1, 6); tt.translate(0, 0.5, 0); G.trunk = tt;
   const cn = new THREE.IcosahedronGeometry(1, 1); cn.scale(1, 0.8, 1); G.crown = cn;
+  // concrete utility pole with a crossarm
+  const pc = new THREE.CylinderGeometry(0.12, 0.17, 11, 7); pc.translate(0, 5.5, 0); const pa = new THREE.BoxGeometry(1.7, 0.1, 0.1); pa.translate(0, 10.3, 0);
+  const pt = new THREE.CylinderGeometry(0.22, 0.22, 0.8, 8); pt.translate(0.3, 8.6, 0); G.pole = mergeGeos([pc, pa]); G.trans = pt;
   G.mat = {
     coral: new THREE.MeshLambertMaterial({color: 0xffffff, side: THREE.DoubleSide}), rock: new THREE.MeshLambertMaterial({color: 0xffffff}),
     grass: new THREE.MeshLambertMaterial({color: 0xffffff, side: THREE.DoubleSide}), fan: new THREE.MeshLambertMaterial({color: 0xffffff, side: THREE.DoubleSide}),
-    wood: new THREE.MeshLambertMaterial({color: 0x6b5236}), bark: new THREE.MeshLambertMaterial({color: 0xffffff}), leaf: new THREE.MeshLambertMaterial({color: 0xffffff}),
+    wood: new THREE.MeshLambertMaterial({color: 0x6b5236}), pole: new THREE.MeshLambertMaterial({color: 0xffffff}), wire: new THREE.LineBasicMaterial({color: 0x1c1c1c}), bark: new THREE.MeshLambertMaterial({color: 0xffffff}), leaf: new THREE.MeshLambertMaterial({color: 0xffffff}),
   };
   // seagrass sways a little
   G.mat.grass.onBeforeCompile = sh => { sh.uniforms.uT = G.uT; sh.vertexShader = 'uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat sw = position.y * position.y * 1.2; vec4 wp = instanceMatrix * vec4(0.,0.,0.,1.); transformed.x += sin(uT * 1.3 + wp.x * 0.7 + wp.z * 0.4) * sw * 0.35; transformed.z += cos(uT * 1.1 + wp.z * 0.6) * sw * 0.2;'); };
@@ -465,6 +629,40 @@ function inst(geo, mat, list, col) {
   m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
   return m;
 }
+// utility poles and wires along the larger roads (one side, every 35 m): very much part of Ishigaki's roadsides
+const POLE_D = 35;
+function poleAt(R, m) {
+  let s = 0; while (s < R.n - 2 && R.cum[s + 1] < m) s++;
+  const t = (m - R.cum[s]) / R.sl[s], o = R.hw + 0.9;
+  return {x: R.p[2 * s] + (R.p[2 * s + 2] - R.p[2 * s]) * t + R.sx[s] * o, y: R.p[2 * s + 1] + (R.p[2 * s + 3] - R.p[2 * s + 1]) * t + R.sy[s] * o, nx: R.sx[s], ny: R.sy[s]};
+}
+function poles(T) {
+  if (!T.segs || !T.segs.length) return null;
+  const gx0 = T.ti * TS, gy0 = T.tj * TS, list = [], tr = [], W = [], done = new Set();
+  for (const [R, s] of T.segs) {
+    if (R.k > 3) continue;
+    const ph = hash(R.id, 77) * POLE_D;
+    for (let m = Math.ceil((R.cum[s] - ph) / POLE_D) * POLE_D + ph; m < R.cum[s + 1]; m += POLE_D) {
+      const key = R.id + ':' + Math.round(m); if (m < 0 || done.has(key)) continue; done.add(key);
+      const a = poleAt(R, m); if (a.x < gx0 || a.x >= gx0 + TS || a.y < gy0 || a.y >= gy0 + TS) continue;
+      const v = Math.round(a.y - gy0) * N1 + Math.round(a.x - gx0); if ((T.K[v] !== 7 && T.K[v] !== 10) || capFoot(a.x, a.y)) continue;
+      const by = baseH(a.x, a.y); if (by < Z0 + 0.5) continue;
+      const o = {x: a.x - ox, y: by - 0.4, z: a.y - oy, sx: 1, sy: 1, sz: 1, ry: Math.atan2(-a.ny, a.nx), c: 0x9c9a92, l: (hash(R.id, Math.round(m)) - 0.5) * 0.06};
+      list.push(o); if (hash(Math.round(m), R.id) < 0.2) tr.push({...o, c: 0x7f8a86});
+      if (m + POLE_D > R.len) continue;
+      const b = poleAt(R, m + POLE_D), bh = baseH(b.x, b.y); if (bh < Z0 + 0.5) continue;
+      for (const f of [-0.75, 0, 0.75]) { // three sagging wires
+        const p0 = [a.x + a.nx * f - ox, by + 9.95, a.y + a.ny * f - oy], p1 = [b.x + b.nx * f - ox, bh + 9.95, b.y + b.ny * f - oy];
+        let prev = p0;
+        for (let q = 1; q <= 8; q++) { const t = q / 8, sg = 0.55 * 4 * t * (1 - t), cur = [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t - sg, p0[2] + (p1[2] - p0[2]) * t]; W.push(...prev, ...cur); prev = cur; }
+      }
+    }
+  }
+  if (!list.length) return null;
+  const g = new THREE.Group(); g.add(inst(G.pole, G.mat.pole, list)); if (tr.length) g.add(inst(G.trans, G.mat.pole, tr));
+  if (W.length) { const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(W, 3)); g.add(new THREE.LineSegments(wg, G.mat.wire)); }
+  T.counts = T.counts || {}; return g;
+}
 function buildObjects(T, withGrass) {
   geos();
   const gx0 = T.ti * TS, gy0 = T.tj * TS, L1 = {branch: [], table: [], massive: [], fan: [], rock: [], mgW: [], mgL: [], trunk: [], crown: [], grass: []};
@@ -476,8 +674,9 @@ function buildObjects(T, withGrass) {
       if (r < 0.04) { const s = 0.7 + r2 * 0.6, ry = r3 * 6.28; L1.mgW.push({x, y: y - 0.1, z, sx: s, sy: s, sz: s, ry}); L1.mgL.push({x, y: y - 0.1, z, sx: s, sy: s, sz: s, ry, c: 0x2f5a2a, l: (r2 - 0.5) * 0.08}); }
       continue;
     }
+    if (k === 10) continue;
     if (k === 7) { // land: trees from the canopy-height layer (10 m cells)
-      if (i % 5 === 0 && j % 5 === 0) { const th = treeAt(gx, gy); if (th > 1.5 && r < 0.55) { const s = Math.min(th, 18); L1.trunk.push({x, y, z, sx: 1 + s / 25, sy: s * 0.5, sz: 1 + s / 25, c: 0x8a7050}); L1.crown.push({x, y: y + s * 0.62, z, sx: s * 0.3 + 1.2, sy: s * 0.26 + 0.9, sz: s * 0.3 + 1.2, ry: r3 * 6, c: [0x4f8a3c, 0x5c9440, 0x46803a][Math.floor(r2 * 3)], l: (r2 - 0.5) * 0.1}); } }
+      if (i % 5 === 0 && j % 5 === 0 && T.RD[v] > 1.5) { const th = treeAt(gx, gy); if (th > 1.5 && r < 0.55) { const s = Math.min(th, 18); L1.trunk.push({x, y, z, sx: 1 + s / 25, sy: s * 0.5, sz: 1 + s / 25, c: 0x8a7050}); L1.crown.push({x, y: y + s * 0.62, z, sx: s * 0.3 + 1.2, sy: s * 0.26 + 0.9, sz: s * 0.3 + 1.2, ry: r3 * 6, c: [0x4f8a3c, 0x5c9440, 0x46803a][Math.floor(r2 * 3)], l: (r2 - 0.5) * 0.1}); } }
       continue;
     }
     if (depth < 0.05) continue;
@@ -497,6 +696,7 @@ function buildObjects(T, withGrass) {
   const g = new THREE.Group(), M = G.mat;
   for (const m of [inst(G.branch, M.coral, L1.branch), inst(G.table, M.coral, L1.table), inst(G.massive, M.coral, L1.massive), inst(G.fan, M.fan, L1.fan), inst(G.rock, M.rock, L1.rock),
     inst(G.mgWood, M.wood, L1.mgW, 0x6b5236), inst(G.mgLeaf, M.leaf, L1.mgL), inst(G.trunk, M.bark, L1.trunk, 0x8a7050), inst(G.crown, M.leaf, L1.crown)]) if (m) g.add(m);
+  const pw = poles(T); if (pw) g.add(pw);
   const gr = inst(G.grass, M.grass, L1.grass);
   return {g, gr, counts: Object.fromEntries(Object.entries(L1).map(([k, v]) => [k, v.length]))};
 }
@@ -512,6 +712,15 @@ function buildFar() {
     if (h > Z0) { const c = L && L.landColor(gx, gy) || [190, 180, 140]; [r, g, b] = c; }
     else { const d = Math.max(0, -h), q = Math.min(Math.round(d * 10), 640) * 3; r = LUT[q]; g = LUT[q + 1]; b = LUT[q + 2]; const bc = L && d < 10 && L.bottomColor(gx, gy, 2); if (bc) { r += (bc[0] - r) * bc[3]; g += (bc[1] - g) * bc[3]; b += (bc[2] - b) * bc[3]; } }
     P[k * 3] = gx - ox; P[k * 3 + 1] = h - 0.25; P[k * 3 + 2] = gy - oy; C[k * 3] = srgb(r); C[k * 3 + 1] = srgb(g); C[k * 3 + 2] = srgb(b);
+  }
+  // drying reefs from white water (photo at 4 m, averaged to the 16 m cells)
+  const ph4 = intertidal && photoRaster(bx - FST / 2, by - FST / 2, n * 4, 4), f4 = intertidal && whiteFlags(ph4, n * 4, bx - FST / 2, by - FST / 2, 4);
+  if (f4) {
+    const mf = new Float32Array(n * n), w4 = n * 4;
+    for (let y = 0; y < w4; y++) for (let x = 0; x < w4; x++) if (f4[y * w4 + x]) mf[(y >> 2) * n + (x >> 2)] += 1 / 16;
+    const s = surfGate(mf, n, k => P[k * 3 + 1] + 0.25, acaRaster(bx - FST / 2, by - FST / 2, n, FST), 1, 1, sdF);
+    farSurf = []; for (let k = 0; k < n * n; k++) if (s[k] > 0.3) farSurf.push([bx + (k % n) * FST, by + Math.floor(k / n) * FST]);
+    for (let k = 0; k < n * n; k++) if (s[k] > 0.02) P[k * 3 + 1] = surfH(P[k * 3 + 1] + 0.25, s[k], bx + (k % n) * FST, by + Math.floor(k / n) * FST) - 0.25;
   }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C, 3)); const IB = new THREE.InterleavedBuffer(new Float32Array(n * n * 8), 8); geo.setAttribute('aW0', new THREE.InterleavedBufferAttribute(IB, 4, 0)); geo.setAttribute('aW1', new THREE.InterleavedBufferAttribute(IB, 4, 4));
   geo.userData = {n, bx, by};
@@ -579,8 +788,8 @@ const capFoot = (gx, gy) => !!capInfo && capInfo.foot.has(Math.floor(gx) + ',' +
 // ---------- measured / generated view ----------
 function applySrc() {
   U.uTint.value = src === 2 ? 1 : 0;
-  if (G.mat) for (const k of ['coral', 'rock', 'grass', 'fan', 'wood', 'bark', 'leaf']) { G.mat[k].emissive.setHex(src === 2 ? 0x7a3a00 : 0); }
-  for (const T of tiles.values()) { if (T.mesh) T.mesh.visible = src !== 1; if (T.objs) T.objs.visible = src !== 1; if (T.grass) T.grass.visible = src !== 1; }
+  if (G.mat) for (const k of ['coral', 'rock', 'grass', 'fan', 'wood', 'bark', 'leaf', 'pole']) { G.mat[k].emissive.setHex(src === 2 ? 0x7a3a00 : 0); }
+  for (const T of tiles.values()) { if (T.mesh) T.mesh.visible = src !== 1; if (T.road) T.road.visible = src !== 1; if (T.objs) T.objs.visible = src !== 1; if (T.grass) T.grass.visible = src !== 1; }
   farHole();
 }
 
@@ -655,6 +864,9 @@ function setup() {
 ・海岸線: OpenStreetMap の海岸線で砂浜・岸の傾斜を作り直し<br>
 ・海底の種類: Allen Coral Atlas（サンゴ・藻／岩／砂／がれき／海草）。水深6mより浅い所は航空写真の色でも判定（明るく滑らか=砂、暗く緑=海草、暗くまだら=礁）して補正<br>
 ・サンゴの群体（枝状・テーブル・塊状・ヤギ類）、海草、岩、がれき、マングローブ（ESA WorldCover）、陸の木（樹高データ）を種類ごとに配置<br>
+・干潮で出る礁: 航空写真（沖は衛星画像）で白波が立つ所を、海図で浅く Allen Coral Atlas で礁・岩・がれきの所に限って、最低水面から0.3〜0.6mの高さの礁として作っています（潮位を下げると出てきます）<br>
+・道路: OpenStreetMap の道路の中心線から、種類ごとに幅・舗装・白線を推定して作り、電柱と電線を35mおきに置いています<br>
+・地面の模様: 種類ごとの模様画像（生成AI、Nano Banana で作成）を貼っています<br>
 ・撮影した立体（実測）がある所は、それを優先して表示します。「実測だけ」で補った部分を隠し、「補完を色付き」で補った部分をだいだい色にします。<br>
 ・高さは最低水面が基準。潮位は石垣の平均水面を約1.0mとした目安です。<br>
 操作: PCは W A S D／矢印で移動、ドラッグで向き、Shiftで走る、Space/C で浮く・沈む。スマホは左の丸で移動、画面ドラッグで向き、▲▼で浮く・沈む。VRゴーグルは左スティックで移動、右スティックで向きと上下。<br>
@@ -703,7 +915,14 @@ function setup() {
     try { const s = await navigator.xr.requestSession('immersive-vr', {optionalFeatures: ['local-floor', 'bounded-floor']}); renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(s); firstPerson = true; }
     catch (e) { A.toast('VRを開始できませんでした（' + e.message + '）'); }
   };
-  window.__wv = {get pos() { return pos; }, get tiles() { return tiles; }, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, set fp(v) { firstPerson = v; }, move: (dx, dz) => { pos.x += dx; pos.z += dz; pos.y = groundAt(pos.x, pos.z); }, teleport: (gx, gy) => { pos.set(gx - ox, groundAt(gx - ox, gy - oy), gy - oy); }, stats, get busy() { return busy || queue.length > 0; }}; // for testing
+  window.__wv = {get pos() { return pos; }, get tiles() { return tiles; }, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, set fp(v) { firstPerson = v; }, move: (dx, dz) => { pos.x += dx; pos.z += dz; pos.y = groundAt(pos.x, pos.z); }, teleport: (gx, gy) => { pos.set(gx - ox, groundAt(gx - ox, gy - oy), gy - oy); }, stats, look: (gx, gy, w, sc) => { // photo and drying-reef mask around a spot, as images
+    const x0 = gx - w * sc / 2, y0 = gy - w * sc / 2, ph = photoRaster(x0, y0, w, sc) || new Uint8ClampedArray(w * w * 4); const c = cvs(w * 3, w), g = c.getContext('2d'), im = g.createImageData(w, w); im.data.set(ph); g.putImageData(im, 0, 0);
+    const f = whiteFlags(ph, w, x0, y0, sc), hh = new Float32Array(w * w); for (let i = 0; i < w * w; i++) hh[i] = baseH(x0 + (i % w + 0.5) * sc, y0 + (Math.floor(i / w) + 0.5) * sc);
+    const sm = f ? surfGate(f, w, i => hh[i], acaRaster(x0, y0, w, sc), Math.max(1, Math.round(6 / sc)), Math.max(1, Math.round(3 / sc))) : new Float32Array(w * w), m2 = g.createImageData(w, w);
+    for (let i = 0; i < w * w; i++) { const d = Z0 - hh[i]; m2.data[i * 4] = sm[i] * 255; m2.data[i * 4 + 1] = d < 0 ? 120 : Math.max(0, 200 - d * 30); m2.data[i * 4 + 2] = f && f[i] ? 255 : 0; m2.data[i * 4 + 3] = 255; }
+    g.putImageData(m2, w, 0);
+    const S = L.raw().sat; if (S) { const m3 = g.createImageData(w, w); for (let i = 0; i < w * w; i++) { const sx = Math.floor((x0 + (i % w) * sc) / 20), sy = Math.floor((y0 + Math.floor(i / w) * sc) / 20); if (sx < 0 || sy < 0 || sx >= S.w || sy >= S.h) continue; const q = (sy * S.w + sx) * 4; m3.data.set([S.d[q], S.d[q + 1], S.d[q + 2], 255], i * 4); } g.putImageData(m3, 2 * w, 0); }
+    return c.toDataURL(); }, get busy() { return busy || queue.length > 0; }}; // for testing
 }
 function onResize() { if (!root || root.hidden) return; renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }
 
@@ -727,8 +946,8 @@ function clearAll() {
   if (capMesh) { scene.remove(capMesh); capMesh.traverse(m => { if (m.geometry) { m.geometry.dispose(); m.material.dispose(); } }); capMesh = null; }
   lat.clear();
 }
-function dropObjs(T) { for (const k of ['objs', 'grass']) if (T[k]) { scene.remove(T[k]); T[k].traverse(m => { if (m.isInstancedMesh) m.dispose(); }); T[k] = null; } }
-function dropTile(T) { if (T.mesh) { scene.remove(T.mesh); T.mesh.geometry.dispose(); } dropObjs(T); }
+function dropObjs(T) { for (const k of ['objs', 'grass']) if (T[k]) { scene.remove(T[k]); T[k].traverse(m => { if (m.isInstancedMesh) m.dispose(); else if (m.isLineSegments) m.geometry.dispose(); }); T[k] = null; } }
+function dropTile(T) { if (T.mesh) { scene.remove(T.mesh); T.mesh.geometry.dispose(); } if (T.road) { scene.remove(T.road); T.road.geometry.dispose(); } dropObjs(T); }
 async function start(gx, gy) {
   busy = true; $('wvbusy').hidden = false; running = false; renderer.setAnimationLoop(null);
   clearAll();
@@ -773,7 +992,7 @@ function step() {
   const t0 = performance.now();
   while (queue.length && performance.now() - t0 < 10) {
     const q = queue.shift(), key = tileKey(q.ti, q.tj);
-    if (q.k === 'tile') { if (!tiles.has(key)) { const T = buildTile(q.ti, q.tj); T.mesh.visible = src !== 1; tiles.set(key, T); holeDirty = true; } }
+    if (q.k === 'tile') { if (!tiles.has(key)) { const T = buildTile(q.ti, q.tj); T.mesh.visible = src !== 1; if (T.road) T.road.visible = src !== 1; tiles.set(key, T); holeDirty = true; } }
     else { const T = tiles.get(key); if (!T) continue; if (!T.objs || (q.grass && !T.grass)) { dropObjs(T); const o = buildObjects(T, q.grass); T.objs = o.g; T.grass = o.gr; T.counts = o.counts; o.g.visible = src !== 1; if (o.gr) o.gr.visible = src !== 1; scene.add(o.g); if (o.gr) scene.add(o.gr); } }
   }
   if (holeDirty && !queue.some(q => q.k === 'tile')) { farHole(); holeDirty = false; }
@@ -787,7 +1006,7 @@ function classAt(x, z) {
   const gx = x + ox, gy = z + oy, T = tiles.get(tileKey(Math.floor(gx / TS), Math.floor(gy / TS)));
   if (!T) return null; const i = Math.round(gx - T.ti * TS), j = Math.round(gy - T.tj * TS); return T.K[Math.min(TS, j) * N1 + Math.min(TS, i)];
 }
-function stats() { const s = {tiles: tiles.size, queue: queue.length, objs: {}, cls: {}}; for (const T of tiles.values()) for (const k of T.K) s.cls[k] = (s.cls[k] || 0) + 1; for (const T of tiles.values()) if (T.counts) for (const [k, v] of Object.entries(T.counts)) s.objs[k] = (s.objs[k] || 0) + v; s.calls = renderer.info.render.calls; s.tris = renderer.info.render.triangles; return s; }
+function stats() { const s = {tiles: tiles.size, queue: queue.length, objs: {}, cls: {}}; for (const T of tiles.values()) for (const k of T.K) s.cls[k] = (s.cls[k] || 0) + 1; for (const T of tiles.values()) if (T.counts) for (const [k, v] of Object.entries(T.counts)) s.objs[k] = (s.objs[k] || 0) + v; s.farSurf = farSurf.length; s.surfAt = farSurf.filter((_, i) => i % Math.max(1, Math.floor(farSurf.length / 6)) === 0).map(p => A.g2ll(p[0], p[1]).map(v => +v.toFixed(5))); s.calls = renderer.info.render.calls; s.tris = renderer.info.render.triangles; return s; }
 
 // ---------- per frame ----------
 const fwd = new THREE.Vector3(), right = new THREE.Vector3();
@@ -846,7 +1065,7 @@ function frame(now) {
 }
 function hud(g, under) {
   const k = classAt(pos.x, pos.z), depth = tide - g;
-  let what = k === 9 ? '撮影した立体（実測）' : k === 8 ? 'マングローブ（ESA WorldCover）' : k === 7 ? '陸' : k == null ? '—' : CLS[k];
+  let what = k === 9 ? '撮影した立体（実測）' : k === 8 ? 'マングローブ（ESA WorldCover）' : k === 7 ? '陸' : k === 10 ? '道路（OpenStreetMap、幅は推定）' : k === 11 ? '干潮で出る礁（写真の白波・海図・Allen Coral Atlas から推定）' : k == null ? '—' : CLS[k];
   $('wvwhere').textContent = depth > 0.05 ? `水深 ${depth.toFixed(1)} m ・ ${what}` : `${what} ・ 標高 ${Math.max(0, g - Z0).toFixed(1)} m`;
   const [lat0, lon0] = A.g2ll(pos.x + ox, pos.z + oy);
   $('wvsub').textContent = `${A.fmtDM(lat0, '北緯', '南緯')} ${A.fmtDM(lon0, '東経', '西経')}${under ? ' ・ 水中' : ''} ・ 細部は推定で補った形`;
