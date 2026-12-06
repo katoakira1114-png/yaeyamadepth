@@ -44,6 +44,7 @@ function setup() {
 <div id="v3ctl" class="card">
   <button id="v3back">◀ 地図に戻る</button>
   <button id="v3here">現在地を中心に</button>
+  <button id="v3walk">🚶 歩いて見る(VR)</button>
   <label><input type="checkbox" id="v3water" checked> 海面</label>
   <label><input type="checkbox" id="v3dr" checked> 衛星写真を貼る(陸＋浅場)</label>
   <label>海底の色 <select id="v3bot"><option value="0">なし</option><option value="2">衛星そのまま(浅場)</option><option value="1">補正色(10m以内・推定)</option><option value="3">底質(Allen Coral Atlas)</option><option value="4">潮間帯・湿地(衛星の光スペクトル+WorldCover)</option></select></label>
@@ -87,6 +88,11 @@ function setup() {
 
   $('v3back').onclick = close;
   $('v3here').onclick = () => { const h = A.here; if (!h) { A.toast('現在地がまだわかりません'); return; } follow = true; moveCenter(h.gx, h.gy); };
+  // walk / VR mode (walkvr.js): starts at the middle of the 3D view
+  $('v3walk').onclick = async () => {
+    try { const W = await import('./walkvr.js'); await W.open(A, L, center.gx + ctl.target.x, center.gy + ctl.target.z); }
+    catch (e) { A.toast('歩くモードを開けませんでした（' + e.message + '）'); }
+  };
   $('v3water').onchange = e => { water.visible = e.target.checked; req(); };
   $('v3bot').onchange = e => { opt.bot = +e.target.value; applyOpt(); };
   for (const [id, k] of [['v3dr', 'drape'], ['v3bld', 'bld'], ['v3port', 'port'], ['v3ln', 'lines'], ['v3tr', 'trees'], ['v3cap', 'cap']]) $(id).onchange = e => { opt[k] = e.target.checked; applyOpt(); };

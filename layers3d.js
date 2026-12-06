@@ -456,3 +456,20 @@ export function photoOverlays(src, cx, cy) {
   }
   return out;
 }
+
+// ---- for the walk / VR mode (walkvr.js): the raw layers and the aerial photo window as a readable canvas ----
+export const raw = () => ({benV, wetI, treeImg, sat, GX0, GY0});
+// photo window around (cx, cy), drawn on a canvas of its own (the 3D view's window stays as it is):
+// {tex, canvas, E (half width, m), res (m/px), ready (promise: every tile drawn)}
+export function photoWindow(kind, cx, cy) {
+  if (!phIdx) return null;
+  const P = PH[kind], c = document.createElement('canvas'); c.width = c.height = P.N; const g = c.getContext('2d', {willReadFrequently: true});
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  const span = P.n * P.res, x0 = cx - P.E, y0 = cy - P.E, jobs = [];
+  for (const [i, j] of phIdx[kind]) {
+    const tx = GX0 + i * span, ty = GY0 + j * span;
+    if (tx > x0 + 2 * P.E || tx + span < x0 || ty > y0 + 2 * P.E || ty + span < y0) continue;
+    jobs.push(phTile(kind, i, j).then(b => { if (b) { g.drawImage(b, (tx - x0) / P.res, (ty - y0) / P.res, P.n, P.n); tex.needsUpdate = true; } }));
+  }
+  return {tex, canvas: c, E: P.E, res: P.res, ready: Promise.allSettled(jobs)};
+}

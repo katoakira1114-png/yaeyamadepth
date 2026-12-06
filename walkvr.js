@@ -1,0 +1,763 @@
+// 歩いて見る（VR）: walk through the island and its reef as an avatar, on a phone, a PC or a VR headset (WebXR).
+// The measured data is coarse (depth 10–20 m grid, land height in 2.5 m steps), so the ground around the walker is
+// rebuilt at 1 m and the missing detail is generated from what is known at each spot:
+//   - coastline: OpenStreetMap coast vector (a few metres) → beach / shore profile instead of the grid's staircase
+//   - seabed class: Allen Coral Atlas (coral/algae, rock, sand, rubble, seagrass, microalgal mats), and in the shallows
+//     a second opinion from the aerial / satellite photo colour (bright = sand, dark green = seagrass, dark mottled = reef)
+//   - mangrove: ESA WorldCover mangrove class (data/v3/wetland.webp), land trees: canopy height (data/v3/trees.webp)
+// Each class gets its own generated relief (reef rugosity, sand ripples, boulders…) and its own objects (coral colonies,
+// seagrass, rocks, mangroves with prop roots). Everything generated is an estimate: it is there to look right, not to be measured.
+// Heights in this mode are in metres above chart datum (最低水面): seabed = -depth, land = elevation + Z0.
+import * as THREE from './lib/three.module.min.js';
+
+const Z0 = 1.0;            // mean sea level above chart datum, approx. for Ishigaki (m)
+const TS = 64, N1 = TS + 1; // near tiles: 64 m, 1 m vertices
+const RING = 2, OBJ_RING = 1, GRASS_RING = 1; // tiles kept around the walker (terrain / objects / seagrass)
+const MG = 40, WW = TS + 2 * MG; // margin for the per-tile rasters (coast distance, class blur)
+const FAR = 1600, FST = 16;     // far terrain: ±1.6 km at 16 m
+const RECENTER = 700;           // rebuild around the walker when farther than this from the scene origin
+const CLS = ['サンゴ・藻（Allen Coral Atlas）', '岩（Allen Coral Atlas）', '砂（Allen Coral Atlas）', 'がれき（Allen Coral Atlas）', '海草（Allen Coral Atlas）', '微細藻マット（Allen Coral Atlas）', '海底（底質データなし）'];
+const BEN_C = [[255, 95, 60], [110, 95, 90], [248, 232, 150], [190, 150, 105], [40, 165, 75], [130, 205, 130]];
+// seabed colours per class (sRGB 0..255) and the generated relief
+const SEA_COL = [[150, 120, 92], [118, 108, 98], [226, 214, 176], [196, 178, 146], [96, 122, 70], [140, 146, 100], [176, 168, 140]];
+
+let A = null, L = null, root = null, renderer, scene, cam, dolly, avatar, water, sky, sun, hemi;
+let ox = 0, oy = 0;        // scene origin in grid metres (scene x = gx - ox, z = gy - oy)
+let pos = new THREE.Vector3(), yaw = 0, pitch = -0.1, firstPerson = false, run = false, tide = Z0, imgFix = true;
+let tiles = new Map(), queue = [], far = null, extras = null, coast = null, photo = {lo: null, hi: null}, phMat = [];
+let running = false, last = 0, walkPhase = 0, joy = {x: 0, y: 0}, keys = new Set(), vert = 0, hudT = 0, busy = false;
+const $ = id => document.getElementById(id);
+const tmpC = [0, 0, 0, 0];
+
+// ---------- entry ----------
+export async function open(api, layers, gx, gy) {
+  A = api; L = layers;
+  if (!root) setup();
+  root.hidden = false; A.pause2d(true);
+  onResize();
+  await start(gx, gy);
+}
+function close() {
+  if (renderer.xr.isPresenting) renderer.xr.getSession().end();
+  running = false; renderer.setAnimationLoop(null);
+  clearAll(); root.hidden = true;
+  dispatchEvent(new Event('walkclosed'));
+}
+
+// ---------- noise ----------
+function hash(i, j) { let h = (i * 374761393 + j * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+function vnoise(x, y) {
+  const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  const a = hash(i, j), b = hash(i + 1, j), c = hash(i, j + 1), d = hash(i + 1, j + 1);
+  return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v;
+}
+function fbm(x, y, oct) { let s = 0, a = 0.5, f = 1, n = 0; for (let o = 0; o < oct; o++) { s += a * (vnoise(x * f + o * 17.3, y * f - o * 9.1) * 2 - 1); n += a; a *= 0.5; f *= 2.03; } return s / n; }
+function ridged(x, y, oct) { let s = 0, a = 0.5, f = 1, n = 0; for (let o = 0; o < oct; o++) { s += a * (1 - Math.abs(vnoise(x * f + o * 31.7, y * f + o * 5.3) * 2 - 1)); n += a; a *= 0.5; f *= 2.1; } return s / n; }
+
+// ---------- measured base height (10 m lattice, smoothed, bicubic) ----------
+const lat = new Map();
+function rawAt(ix, iy) {
+  const s = A.sampleSync(ix * 10 + 5, iy * 10 + 5);
+  if (!s) return {v: -30, land: false};
+  if (s.d === A.STRUCTURE) return {v: Z0 + 1.5, land: true};
+  if (s.d === A.LAND) return {v: s.elev + Z0, land: true};
+  return {v: -s.d, land: false};
+}
+function latV(ix, iy) {
+  const k = ix * 100003 + iy; let v = lat.get(k);
+  if (v !== undefined) return v;
+  // land heights come in 2.5 m steps: average the land neighbours so the terraces become slopes
+  const c = rawAt(ix, iy); let sum = 0, w = 0;
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const r = a || b ? rawAt(ix + a, iy + b) : c; if (r.land !== c.land) continue; const q = a || b ? 1 : 2; sum += r.v * q; w += q; }
+  v = sum / w; lat.set(k, v); return v;
+}
+const cr = (p0, p1, p2, p3, t) => p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
+function baseH(gx, gy) {
+  const fx = (gx - 5) / 10, fy = (gy - 5) / 10, i = Math.floor(fx), j = Math.floor(fy), tx = fx - i, ty = fy - j, r = [];
+  for (let b = -1; b <= 2; b++) r.push(cr(latV(i - 1, j + b), latV(i, j + b), latV(i + 1, j + b), latV(i + 2, j + b), tx));
+  return cr(r[0], r[1], r[2], r[3], ty);
+}
+
+// ---------- coastline (OSM) ----------
+async function loadCoast() {
+  if (coast) return coast;
+  try {
+    const blob = await A.getData('data/v3/coast.json.gz');
+    const polys = JSON.parse(await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text());
+    coast = polys.map(rings => {
+      const R = rings.map(o => { const a = new Float32Array(o.length); let x = o[0], y = o[1]; a[0] = x; a[1] = y; for (let i = 2; i < o.length; i += 2) { x += o[i]; y += o[i + 1]; a[i] = x; a[i + 1] = y; } return a; });
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const o of R) for (let i = 0; i < o.length; i += 2) { x0 = Math.min(x0, o[i]); x1 = Math.max(x1, o[i]); y0 = Math.min(y0, o[i + 1]); y1 = Math.max(y1, o[i + 1]); }
+      return {R, bb: [x0, y0, x1, y1]};
+    });
+  } catch (e) { coast = []; }
+  return coast;
+}
+const cvs = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+// land mask of the window (1 px = 1 m, x0,y0 = window corner in grid metres) → signed distance, + on land
+function coastDist(x0, y0, WW = MG * 2 + TS, sc = 1) {
+  const g = ctx2d(WW); g.fillStyle = '#fff'; g.setTransform(1 / sc, 0, 0, 1 / sc, 0, 0);
+  let any = false;
+  g.beginPath();
+  for (const p of coast) {
+    const b = p.bb; if (b[2] < x0 || b[0] > x0 + WW * sc || b[3] < y0 || b[1] > y0 + WW * sc) continue; any = true;
+    for (const r of p.R) { for (let i = 0; i < r.length; i += 2) { const X = r[i] - x0, Y = r[i + 1] - y0; i ? g.lineTo(X, Y) : g.moveTo(X, Y); } g.closePath(); }
+  }
+  if (any) g.fill('nonzero');
+  const px = g.getImageData(0, 0, WW, WW).data, n = WW * WW, inL = new Uint8Array(n);
+  for (let i = 0; i < n; i++) inL[i] = px[i * 4 + 3] > 127 ? 1 : 0;
+  if (!any) return null;
+  // two chamfer distance maps: to the nearest land pixel and to the nearest sea pixel
+  const dist = target => {
+    const D = new Float32Array(n).fill(1e4);
+    for (let i = 0; i < n; i++) if (inL[i] === target) D[i] = 0;
+    for (let y = 0; y < WW; y++) for (let x = 0; x < WW; x++) { const i = y * WW + x; let d = D[i];
+      if (x > 0) d = Math.min(d, D[i - 1] + 1); if (y > 0) { d = Math.min(d, D[i - WW] + 1); if (x > 0) d = Math.min(d, D[i - WW - 1] + 1.414); if (x < WW - 1) d = Math.min(d, D[i - WW + 1] + 1.414); } D[i] = d; }
+    for (let y = WW - 1; y >= 0; y--) for (let x = WW - 1; x >= 0; x--) { const i = y * WW + x; let d = D[i];
+      if (x < WW - 1) d = Math.min(d, D[i + 1] + 1); if (y < WW - 1) { d = Math.min(d, D[i + WW] + 1); if (x < WW - 1) d = Math.min(d, D[i + WW + 1] + 1.414); if (x > 0) d = Math.min(d, D[i + WW - 1] + 1.414); } D[i] = d; }
+    return D;
+  };
+  const toLand = dist(1), toSea = dist(0), sd = new Float32Array(n);
+  for (let i = 0; i < n; i++) sd[i] = (inL[i] ? toSea[i] : -toLand[i]) * sc;
+  return sd;
+}
+
+// beach / shore profile from the coast distance s (m, + land): the grid's blocky shore is replaced by a ramp
+function boxBlur(a, w, r) { // in place, separable
+  const t = new Float32Array(a.length);
+  for (let y = 0; y < w; y++) { let s = 0; for (let x = -r; x < w + r; x++) { if (x + r < w) s += a[y * w + Math.min(w - 1, x + r)]; if (x - r - 1 >= 0) s -= a[y * w + x - r - 1]; if (x >= 0 && x < w) t[y * w + x] = s / (Math.min(w - 1, x + r) - Math.max(0, x - r) + 1); } }
+  for (let x = 0; x < w; x++) { let s = 0; for (let y = -r; y < w + r; y++) { if (y + r < w) s += t[Math.min(w - 1, y + r) * w + x]; if (y - r - 1 >= 0) s -= t[(y - r - 1) * w + x]; if (y >= 0 && y < w) a[y * w + x] = s / (Math.min(w - 1, y + r) - Math.max(0, y - r) + 1); } }
+}
+function shore(b, s, sand) { // sand: 0..1
+  if (s > 0) { const Ll = 12 + 23 * sand, t = Math.min(1, s / Ll), sm = t * t * (3 - 2 * t), land = Math.max(b, Z0 + 0.8); return Z0 + 0.5 + (land - Z0 - 0.5) * sm; }
+  const t = Math.min(1, -s / 25), sm = t * t * (3 - 2 * t), sea = Math.min(b, Z0 - 0.2); return Z0 + 0.5 + (sea - Z0 - 0.5) * sm;
+}
+// ---------- seabed classes at 1 m: Allen Coral Atlas + photo colour in the shallows ----------
+const NC = 7; // 0..5 ACA classes, 6 = none
+const gfx = new Map();
+function ctx2d(w) { let g = gfx.get(w); if (!g) { g = cvs(w, w).getContext('2d', {willReadFrequently: true}); gfx.set(w, g); } g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, w); return g; }
+// Allen Coral Atlas classes of a square window: w px, sc metres per px
+function acaRaster(x0, y0, w = WW, sc = 1) {
+  const out = new Uint8Array(w * w).fill(6), V = L && L.raw().benV;
+  if (!V) return out;
+  const g = ctx2d(w);
+  L.paintBenVec(g, V, x0, y0, x0 + w * sc, y0 + w * sc, x0, y0, 1 / sc);
+  const px = g.getImageData(0, 0, w, w).data;
+  for (let i = 0; i < w * w; i++) {
+    if (px[i * 4 + 3] < 100) continue;
+    let best = 6, bd = 1e9; for (let c = 0; c < 6; c++) { const C = BEN_C[c], d = (px[i * 4] - C[0]) ** 2 + (px[i * 4 + 1] - C[1]) ** 2 + (px[i * 4 + 2] - C[2]) ** 2; if (d < bd) { bd = d; best = c; } }
+    out[i] = best;
+  }
+  return out;
+}
+// photo pixels of a window (0.7 m town photo where there is one, else the 2.5 m island photo), RGBA, w px of sc metres
+function photoRaster(x0, y0, w = WW, sc = 1) {
+  const out = new Uint8ClampedArray(w * w * 4);
+  let got = false;
+  for (const kind of ['lo', 'hi']) {
+    const P = photo[kind]; if (!P || !P.canvas) continue;
+    const sx = (x0 - (ox - P.E)) / P.res, sy = (y0 - (oy - P.E)) / P.res, sw = w * sc / P.res;
+    if (sx < 0 || sy < 0 || sx + sw > P.canvas.width || sy + sw > P.canvas.height) continue;
+    const g = ctx2d(w); g.imageSmoothingEnabled = true;
+    g.drawImage(P.canvas, sx, sy, sw, sw, 0, 0, w, w);
+    const d = g.getImageData(0, 0, w, w).data;
+    for (let i = 0; i < w * w; i++) if (d[i * 4 + 3] > 128) { out.set(d.subarray(i * 4, i * 4 + 4), i * 4); got = true; }
+  }
+  return got ? out : null;
+}
+// Photo-based seabed class in the shallows, calibrated on the spot.
+// The look of sand / seagrass / reef in a photo changes with depth, water clarity and the photo itself, so fixed
+// colour rules fail. Instead the Allen Coral Atlas labels of the surroundings (~400 m) are used as teaching data:
+// for each depth band the mean and spread of the photo features (brightness, greenness, blueness, roughness) are
+// measured per class, and every 1 m pixel of the tile is then given the class whose look it matches best.
+// The result sharpens and corrects the atlas (its polygons are ~10 m and sometimes off) where the photo is clear.
+const PCLS = [[0, 1, 3], [2, 5], [4]]; // reef (coral/algae, rock, rubble), sand (+ mats), seagrass
+const band = d => d < 2 ? 0 : d < 4 ? 1 : 2;
+function feats(ph, w, i, out) {
+  const r = ph[i * 4], g = ph[i * 4 + 1], b = ph[i * 4 + 2], Lm = (r + g + b) / 3 + 1;
+  let tx = 0, n = 0; for (const o of [-1, 1, -w, w]) { const j = i + o; if (j >= 0 && j < w * w && ph[j * 4 + 3] > 128) { tx += Math.abs((ph[j * 4] + ph[j * 4 + 1] + ph[j * 4 + 2]) / 3 - Lm + 1); n++; } }
+  out[0] = Lm; out[1] = (g - r) / Lm * 100; out[2] = (b - g) / Lm * 100; out[3] = n ? tx / n : 0;
+}
+function photoModel(gx0, gy0) {
+  const CW = 192, SC = 2, x0 = gx0 + TS / 2 - CW * SC / 2, y0 = gy0 + TS / 2 - CW * SC / 2;
+  const ph = photoRaster(x0, y0, CW, SC); if (!ph) return null;
+  const aca = acaRaster(x0, y0, CW, SC), f = [0, 0, 0, 0];
+  const S = []; for (let b = 0; b < 3; b++) { S.push([]); for (let c = 0; c < 3; c++) S[b].push({n: 0, s: [0, 0, 0, 0], q: [0, 0, 0, 0]}); }
+  const cmap = [0, 0, 1, 0, 2, 1, -1];
+  for (let y = 1; y < CW - 1; y++) for (let x = 1; x < CW - 1; x++) {
+    const i = y * CW + x, c = cmap[aca[i]]; if (c < 0 || ph[i * 4 + 3] < 128) continue;
+    const d = Z0 - baseH(x0 + (x + 0.5) * SC, y0 + (y + 0.5) * SC); if (d < -0.3 || d > 7) continue;
+    feats(ph, CW, i, f); const st = S[band(d)][c]; st.n++; for (let k = 0; k < 4; k++) { st.s[k] += f[k]; st.q[k] += f[k] * f[k]; }
+  }
+  return S.map(B => B.map(st => { if (st.n < 120) return null; const m = st.s.map(v => v / st.n); return {m, v: st.q.map((q, k) => Math.max(q / st.n - m[k] * m[k], [16, 4, 4, 4][k]))}; }));
+}
+function photoClasses(ph, hgt, model) {
+  if (!ph || !model) return null;
+  const n = WW * WW, out = new Float32Array(n * 4), f = [0, 0, 0, 0], ll = [0, 0, 0];
+  for (let y = 1; y < WW - 1; y++) for (let x = 1; x < WW - 1; x++) {
+    const i = y * WW + x, d = Z0 - hgt[i]; if (d < -0.3 || d > 7 || ph[i * 4 + 3] < 128) continue;
+    const M = model[band(d)]; let have = 0;
+    feats(ph, WW, i, f);
+    for (let c = 0; c < 3; c++) { const g = M[c]; if (!g) { ll[c] = -Infinity; continue; } have++; let s = 0; for (let k = 0; k < 4; k++) s -= (f[k] - g.m[k]) ** 2 / (2 * g.v[k]) + 0.5 * Math.log(g.v[k]); ll[c] = s; }
+    if (have < 2) continue;
+    const mx = Math.max(...ll), e = ll.map(v => Math.exp(v - mx)), es = e[0] + e[1] + e[2];
+    const p = e.map(v => v / es), conf = Math.max(0, Math.min(1, (7 - d) / 4)) * 0.65; // trust the photo less with depth
+    out[i * 4] = p[1]; out[i * 4 + 1] = p[2]; out[i * 4 + 2] = p[0]; out[i * 4 + 3] = conf;
+  }
+  return out;
+}
+// box blur of the one-hot class weights (radius r) with an integral image per class
+function blurClasses(cls, pc, r) {
+  const n = WW * WW, W = new Float32Array(n * NC);
+  for (let i = 0; i < n; i++) {
+    W[i * NC + cls[i]] = 1;
+    if (pc && pc[i * 4 + 3] > 0) { // photo opinion: sand → 2, seagrass → 4, reef → keep coral/rock from ACA (0 if ACA says sand/grass)
+      const k = pc[i * 4 + 3], reefTo = cls[i] === 1 ? 1 : cls[i] === 3 ? 3 : 0;
+      for (let c = 0; c < NC; c++) W[i * NC + c] *= 1 - k;
+      W[i * NC + 2] += k * pc[i * 4]; W[i * NC + 4] += k * pc[i * 4 + 1]; W[i * NC + reefTo] += k * pc[i * 4 + 2];
+    }
+  }
+  const out = new Float32Array(n * NC), S = new Float64Array((WW + 1) * (WW + 1));
+  for (let c = 0; c < NC; c++) {
+    S.fill(0);
+    for (let y = 0; y < WW; y++) { let row = 0; for (let x = 0; x < WW; x++) { row += W[(y * WW + x) * NC + c]; S[(y + 1) * (WW + 1) + x + 1] = S[y * (WW + 1) + x + 1] + row; } }
+    for (let y = 0; y < WW; y++) for (let x = 0; x < WW; x++) {
+      const xa = Math.max(0, x - r), xb = Math.min(WW, x + r + 1), ya = Math.max(0, y - r), yb = Math.min(WW, y + r + 1);
+      out[(y * WW + x) * NC + c] = (S[yb * (WW + 1) + xb] - S[ya * (WW + 1) + xb] - S[yb * (WW + 1) + xa] + S[ya * (WW + 1) + xa]) / ((xb - xa) * (yb - ya));
+    }
+  }
+  return out;
+}
+function wetAt(gx, gy) { // 1 mangrove, 2 other wetland, 0 none (ESA WorldCover via data/v3/wetland.webp, 10 m)
+  const R = L && L.raw(), I = R && R.wetI; if (!I) return 0;
+  const i = Math.floor((gx - R.GX0) / 10), j = Math.floor((gy - R.GY0) / 10); if (i < 0 || j < 0 || i >= I.w || j >= I.h) return 0;
+  const p = (j * I.w + i) * 4, r = I.d[p], g = I.d[p + 1], b = I.d[p + 2]; if (I.d[p + 3] < 100) return 0;
+  if (g > 140 && r < 60 && b > 90 && b < 150) return 1; if (r > 130 && g > 190 && b < 120) return 2; return 0;
+}
+function treeAt(gx, gy) { const R = L && L.raw(), I = R && R.treeImg; if (!I) return 0; const i = Math.floor((gx - R.GX0) / 10), j = Math.floor((gy - R.GY0) / 10); if (i < 0 || j < 0 || i >= I.w || j >= I.h) return 0; return I.d[(j * I.w + i) * 4] / 4; }
+
+// ---------- the generated relief per class (metres) ----------
+function detail(c, gx, gy) {
+  switch (c) {
+    case 0: return (ridged(gx / 7, gy / 7, 3) - 0.55) * 0.9 + fbm(gx / 1.6, gy / 1.6, 2) * 0.15;     // reef: knolls and grooves
+    case 1: return (ridged(gx / 4.5, gy / 4.5, 3) - 0.5) * 1.1;                                       // rock
+    case 2: return fbm(gx / 18, gy / 18, 2) * 0.18 + fbm(gx / 4, gy / 4, 2) * 0.04;                     // sand (the ripples are drawn in the shader)
+    case 3: return fbm(gx / 1.8, gy / 1.8, 3) * 0.18;                                                  // rubble
+    case 4: return fbm(gx / 6, gy / 6, 2) * 0.12;                                                      // seagrass bed
+    case 5: return fbm(gx / 8, gy / 8, 2) * 0.06;
+    default: return fbm(gx / 14, gy / 14, 3) * 0.35;
+  }
+}
+
+// ---------- one near tile ----------
+function tileKey(ti, tj) { return ti + ',' + tj; }
+function buildTile(ti, tj) {
+  const gx0 = ti * TS, gy0 = tj * TS, x0 = gx0 - MG, y0 = gy0 - MG;
+  const sd = coastDist(x0, y0);
+  // measured base, coast-corrected, on the whole window (needed by the photo classifier)
+  const hb = new Float32Array(WW * WW), sandy = new Float32Array(WW * WW), ph0 = photoRaster(x0, y0);
+  // sand beach or not, per pixel on the land side of the coast (bright and pale in the photo, else the 20 m satellite colour), then smoothed
+  if (sd) {
+    for (let y = 0; y < WW; y++) for (let x = 0; x < WW; x++) {
+      const i = y * WW + x; if (!(sd[i] > -5 && sd[i] < 45)) continue;
+      let isSand;
+      if (ph0 && ph0[i * 4 + 3] > 128) { const r = ph0[i * 4], g = ph0[i * 4 + 1], bb = ph0[i * 4 + 2], lum = (r + g + bb) / 3; isSand = lum > 150 && Math.max(r, g, bb) - Math.min(r, g, bb) < 60; }
+      else { const lc = L && L.landColor(x0 + x + 0.5, y0 + y + 0.5), lum = lc ? (lc[0] + lc[1] + lc[2]) / 3 : 120; isSand = lum > 150; }
+      sandy[i] = isSand ? 1 : 0;
+    }
+    boxBlur(sandy, WW, 6);
+  }
+  for (let y = 0; y < WW; y++) for (let x = 0; x < WW; x++) {
+    const gx = x0 + x + 0.5, gy = y0 + y + 0.5, i = y * WW + x; let b = baseH(gx, gy);
+    if (sd) b = shore(b, sd[i], sandy[i]);
+    hb[i] = b;
+  }
+  const aca = acaRaster(x0, y0);
+  const pc = imgFix ? photoClasses(ph0, hb, photoModel(gx0, gy0)) : null;
+  const W = blurClasses(aca, pc, 3);
+  const ph = []; // per-vertex: height, class weights for objects
+  const n = N1 * N1, P = new Float32Array(n * 3), C = new Float32Array(n * 3), MW = new Float32Array(n * 2), H = new Float32Array(n), K = new Uint8Array(n), WG = new Float32Array(n * NC);
+  for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
+    const v = j * N1 + i, gx = gx0 + i, gy = gy0 + j, x = MG + i, y = MG + j, wi = Math.min(WW - 1, y) * WW + Math.min(WW - 1, x);
+    let h = hb[wi], r, g, b;
+    const onLand = h > Z0 + 0.2 && (!sd || sd[wi] > 0);
+    const wet = wetAt(gx, gy);
+    if (onLand || wet === 1) {
+      // land: soft generated bumps; beach strip: sand; mangrove: low mud flat near the tide
+      h += fbm(gx / 9, gy / 9, 3) * (0.35 - 0.2 * sandy[wi]) + fbm(gx / 1.3, gy / 1.3, 2) * 0.04;
+      const lc = L && L.landColor(gx, gy) || [150, 140, 100], k = 0.9 + fbm(gx / 3, gy / 3, 2) * 0.12;
+      [r, g, b] = lc.map(c => c * k);
+      if (sandy[wi] > 0.05 && sd && sd[wi] < 35) { const t = (1 - sd[wi] / 35) * sandy[wi]; r += (236 - r) * t; g += (224 - g) * t; b += (188 - b) * t; MW[v * 2] = t * 0.5; }
+      if (wet === 1) { h = Math.min(Math.max(h, Z0 - 0.4), Z0 + 0.9) + fbm(gx / 2, gy / 2, 2) * 0.1; r = 92; g = 80; b = 60; }
+      K[v] = wet === 1 ? 8 : 7;
+    } else {
+      let dsum = 0, cr0 = 0, cg0 = 0, cb0 = 0, best = 6, bw = 0;
+      for (let c = 0; c < NC; c++) { const w = W[wi * NC + c]; WG[v * NC + c] = w; if (w < 0.02) continue; dsum += w * detail(c, gx, gy); cr0 += w * SEA_COL[c][0]; cg0 += w * SEA_COL[c][1]; cb0 += w * SEA_COL[c][2]; if (w > bw) { bw = w; best = c; } }
+      const fade = Math.min(1, Math.max(0.3, 1.2 - Math.max(0, -h - 25) / 30)); // keep relief moderate in deep water
+      h += dsum * fade;
+      if (h > Z0 + 0.3) h = Z0 + 0.3 - (h - Z0 - 0.3) * 0.2; // reef tops just break the surface at most
+      const k = 0.88 + fbm(gx / 2.5, gy / 2.5, 2) * 0.14 + (best === 0 ? (vnoise(gx * 1.3, gy * 1.3) - 0.5) * 0.25 : 0);
+      r = cr0 * k; g = cg0 * k; b = cb0 * k; K[v] = best; MW[v * 2] = W[wi * NC + 2] + W[wi * NC + 5] * 0.5; MW[v * 2 + 1] = W[wi * NC] + W[wi * NC + 1];
+    }
+    H[v] = h; P[v * 3] = gx - ox; P[v * 3 + 1] = h; P[v * 3 + 2] = gy - oy;
+    C[v * 3] = srgb(r); C[v * 3 + 1] = srgb(g); C[v * 3 + 2] = srgb(b);
+  }
+  // mesh + skirt (hides the seam to the far terrain)
+  const idx = [];
+  for (let j = 0; j < TS; j++) for (let i = 0; i < TS; i++) { const a = j * N1 + i, b2 = a + 1, c = a + N1, d = c + 1; idx.push(a, c, b2, b2, c, d); }
+  const edge = []; for (let i = 0; i < N1; i++) edge.push(i); for (let j = 1; j < N1; j++) edge.push(j * N1 + TS); for (let i = TS - 1; i >= 0; i--) edge.push(TS * N1 + i); for (let j = TS - 1; j > 0; j--) edge.push(j * N1);
+  const P2 = new Float32Array((n + edge.length) * 3), C2 = new Float32Array((n + edge.length) * 3), M2 = new Float32Array((n + edge.length) * 2); P2.set(P); C2.set(C); M2.set(MW);
+  edge.forEach((v, k) => { P2[(n + k) * 3] = P[v * 3]; P2[(n + k) * 3 + 1] = P[v * 3 + 1] - 1.5; P2[(n + k) * 3 + 2] = P[v * 3 + 2]; C2.set(C.subarray(v * 3, v * 3 + 3), (n + k) * 3); M2.set(MW.subarray(v * 2, v * 2 + 2), (n + k) * 2); });
+  for (let k = 0; k < edge.length; k++) { const a = edge[k], b2 = edge[(k + 1) % edge.length], c = n + k, d = n + (k + 1) % edge.length; idx.push(a, b2, c, b2, d, c); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(P2, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C2, 3)); geo.setAttribute('aMat', new THREE.BufferAttribute(M2, 2));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, groundMat());
+  const T = {ti, tj, mesh, H, K, WG, objs: null, grass: null, ring: 99};
+  scene.add(mesh);
+  return T;
+}
+const srgb = c => { c = Math.max(0, Math.min(255, c)) / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+
+// ground material: vertex colours, with the aerial photo mixed in where there is one (fading with depth)
+let gMat = null;
+function groundMat() {
+  if (gMat) return gMat;
+  gMat = new THREE.MeshLambertMaterial({vertexColors: true});
+  const U = {uPhL: {value: null}, uPhH: {value: null}, uEL: {value: 1}, uEH: {value: 1}, uTide: {value: tide}, uMix: {value: 0.75}, uT: {value: 0}};
+  gMat.userData.U = U;
+  gMat.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = 'attribute vec2 aMat;\nvarying vec2 vMat;\nvarying vec3 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz; vMat = aMat;');
+    sh.fragmentShader = `varying vec3 vW;\nvarying vec2 vMat;\nuniform sampler2D uPhL, uPhH;\nuniform float uEL, uEH, uTide, uMix, uT;
+float caus(vec2 p, float t) { vec2 q = p + vec2(sin(p.y * 1.3 + t), cos(p.x * 1.1 - t * 0.8)); float v = sin(q.x * 2.1) + sin(q.y * 2.3) + sin((q.x + q.y) * 1.7 + t); return pow(max(0.0, 1.0 - abs(v) * 0.6), 3.0); }
+` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      vec2 tl = vec2((vW.x + uEL) / (2.0 * uEL), 1.0 - (vW.z + uEL) / (2.0 * uEL));
+      vec2 th = vec2((vW.x + uEH) / (2.0 * uEH), 1.0 - (vW.z + uEH) / (2.0 * uEH));
+      vec4 pl = (tl.x > 0.0 && tl.x < 1.0 && tl.y > 0.0 && tl.y < 1.0) ? texture2D(uPhL, tl) : vec4(0.0);
+      vec4 ph = (th.x > 0.0 && th.x < 1.0 && th.y > 0.0 && th.y < 1.0) ? texture2D(uPhH, th) : vec4(0.0);
+      vec4 p = mix(pl, ph, ph.a);
+      float under = clamp((uTide - vW.y) / 5.0, 0.0, 1.0);
+      float k = uMix * step(0.5, p.a) * (1.0 - 0.85 * under);
+      // the photo of the shallows already contains the water colour: lift it back toward the bottom colour a bit
+      vec3 pc = p.rgb * mix(1.0, 1.35, under);
+      diffuseColor.rgb = mix(diffuseColor.rgb, pc, k);
+      // generated fine detail below the 1 m mesh: sand ripples, reef mottling; sunlight caustics in the shallows
+      float rp = dot(vW.xz, vec2(0.83, 0.55)) * 7.2 + sin(vW.x * 0.31 + vW.z * 0.17) * 2.0 + sin(vW.z * 0.9 - vW.x * 0.2) * 0.8;
+      diffuseColor.rgb *= 1.0 + 0.13 * sin(rp) * vMat.x;
+      float mt = sin(vW.x * 3.1 + sin(vW.z * 2.3)) * sin(vW.z * 2.7 + sin(vW.x * 1.9));
+      diffuseColor.rgb *= 1.0 + 0.18 * mt * vMat.y;
+      float dep = uTide - vW.y;
+      if (dep > 0.0) diffuseColor.rgb += vec3(0.55, 0.65, 0.6) * caus(vW.xz * 0.9, uT * 0.9) * 0.35 * exp(-dep / 7.0);`);
+  };
+  return gMat;
+}
+function setPhotoUniforms() {
+  const U = groundMat().userData.U, blank = blankTex();
+  U.uPhL.value = photo.lo ? photo.lo.tex : blank; U.uEL.value = photo.lo ? photo.lo.E : 1;
+  U.uPhH.value = photo.hi ? photo.hi.tex : blank; U.uEH.value = photo.hi ? photo.hi.E : 1;
+}
+let blank = null; const blankTex = () => blank || (blank = new THREE.DataTexture(new Uint8Array(4), 1, 1));
+
+// ---------- objects ----------
+const G = {};
+function mergeGeos(list) {
+  const geos = list.map(g => g.index ? g.toNonIndexed() : g);
+  let n = 0; for (const g of geos) n += g.attributes.position.count;
+  const P = new Float32Array(n * 3), Nn = new Float32Array(n * 3); let o = 0;
+  for (const g of geos) { P.set(g.attributes.position.array, o * 3); Nn.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; }
+  const m = new THREE.BufferGeometry(); m.setAttribute('position', new THREE.BufferAttribute(P, 3)); m.setAttribute('normal', new THREE.BufferAttribute(Nn, 3)); return m;
+}
+function geos() {
+  if (G.ready) return G;
+  // branching coral (Acropora-like): a bush of tapering branches
+  const br = []; for (let k = 0; k < 7; k++) { const a = k / 7 * Math.PI * 2, t = 0.35 + (k % 3) * 0.2, h = 0.5 + (k % 4) * 0.12;
+    const c = new THREE.CylinderGeometry(0.025, 0.06, h, 4, 1, true); c.translate(0, h / 2, 0); c.rotateZ(t); c.rotateY(a); br.push(c);
+    const c2 = new THREE.CylinderGeometry(0.02, 0.045, h * 0.6, 4, 1, true); c2.translate(0, h * 0.3, 0); c2.rotateZ(-t * 0.6); c2.translate(Math.sin(t) * h * 0.6, Math.cos(t) * h * 0.8, 0); c2.rotateY(a + 0.4); br.push(c2); }
+  G.branch = mergeGeos(br);
+  // table coral: a stalk and a wide flat plate
+  const st = new THREE.CylinderGeometry(0.08, 0.12, 0.4, 6); st.translate(0, 0.2, 0);
+  const pl = new THREE.CylinderGeometry(1, 0.85, 0.08, 14, 1); pl.translate(0, 0.44, 0);
+  G.table = mergeGeos([st, pl]);
+  // massive coral (Porites-like): a lumpy dome
+  const ms = new THREE.IcosahedronGeometry(1, 1), mp = ms.attributes.position;
+  for (let i = 0; i < mp.count; i++) { const x = mp.getX(i), y = mp.getY(i), z = mp.getZ(i), f = 1 + (vnoise(x * 3 + 7, z * 3 + y * 2) - 0.5) * 0.35; mp.setXYZ(i, x * f, Math.max(y, -0.2) * f * 0.7, z * f); }
+  ms.computeVertexNormals(); G.massive = ms;
+  // soft coral / sea fan: a flat fan
+  const fan = new THREE.CircleGeometry(0.45, 10, 0, Math.PI); fan.rotateX(0); fan.translate(0, 0.05, 0); G.fan = fan;
+  // rock: a jittered dodecahedron
+  const rk = new THREE.DodecahedronGeometry(1, 1), rp = rk.attributes.position;
+  for (let i = 0; i < rp.count; i++) { const x = rp.getX(i), y = rp.getY(i), z = rp.getZ(i), f = 0.8 + vnoise(x * 2.1 + 3, y * 2.3 + z * 1.7) * 0.4; rp.setXYZ(i, x * f, y * f * 0.6, z * f); }
+  rk.computeVertexNormals(); G.rock = rk;
+  // seagrass clump: crossed tapering blades
+  const bl = []; for (let k = 0; k < 5; k++) { const g = new THREE.PlaneGeometry(0.012, 0.35, 1, 2), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const y = p.getY(i) + 0.175, t = y / 0.35; p.setXYZ(i, p.getX(i) * (1 - t * 0.7) + t * t * 0.06, y, 0); }
+    g.rotateY(k / 5 * Math.PI + 0.3); g.translate(Math.cos(k * 2.1) * 0.05, 0, Math.sin(k * 2.1) * 0.05); g.computeVertexNormals(); bl.push(g); }
+  G.grass = mergeGeos(bl);
+  // mangrove: prop roots arching from the trunk into the mud, trunk, and a crown of leaf blobs
+  const rt = []; for (let k = 0; k < 7; k++) { const a = k / 7 * Math.PI * 2, r = 0.9 + (k % 3) * 0.25;
+    const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 1.4, 0), new THREE.Vector3(Math.cos(a) * r * 0.5, 1.3, Math.sin(a) * r * 0.5), new THREE.Vector3(Math.cos(a) * r, -0.1, Math.sin(a) * r));
+    rt.push(new THREE.TubeGeometry(curve, 5, 0.04, 3, false)); }
+  const tr = new THREE.CylinderGeometry(0.1, 0.13, 2.6, 6); tr.translate(0, 2.2, 0); rt.push(tr);
+  G.mgWood = mergeGeos(rt);
+  const lv = []; for (let k = 0; k < 4; k++) { const s = new THREE.IcosahedronGeometry(0.9 - k * 0.08, 0); s.scale(1.2, 0.7, 1.2); s.translate(Math.cos(k * 1.7) * 0.7, 3.4 + (k % 2) * 0.4, Math.sin(k * 1.7) * 0.7); lv.push(s); }
+  G.mgLeaf = mergeGeos(lv);
+  // land tree
+  const tt = new THREE.CylinderGeometry(0.12, 0.18, 1, 6); tt.translate(0, 0.5, 0); G.trunk = tt;
+  const cn = new THREE.IcosahedronGeometry(1, 1); cn.scale(1, 0.8, 1); G.crown = cn;
+  G.mat = {
+    coral: new THREE.MeshLambertMaterial({color: 0xffffff, side: THREE.DoubleSide}), rock: new THREE.MeshLambertMaterial({color: 0xffffff}),
+    grass: new THREE.MeshLambertMaterial({color: 0xffffff, side: THREE.DoubleSide}), fan: new THREE.MeshLambertMaterial({color: 0xffffff, side: THREE.DoubleSide}),
+    wood: new THREE.MeshLambertMaterial({color: 0x6b5236}), bark: new THREE.MeshLambertMaterial({color: 0xffffff}), leaf: new THREE.MeshLambertMaterial({color: 0xffffff}),
+  };
+  // seagrass sways a little
+  G.mat.grass.onBeforeCompile = sh => { sh.uniforms.uT = G.uT; sh.vertexShader = 'uniform float uT;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat sw = position.y * position.y * 1.2; vec4 wp = instanceMatrix * vec4(0.,0.,0.,1.); transformed.x += sin(uT * 1.3 + wp.x * 0.7 + wp.z * 0.4) * sw * 0.35; transformed.z += cos(uT * 1.1 + wp.z * 0.6) * sw * 0.2;'); };
+  G.uT = {value: 0};
+  G.ready = true; return G;
+}
+const CORAL_COL = [0x8a6a4a, 0xc9b48a, 0x9a6aa0, 0x6f8fb8, 0x7d8a58, 0xc58a8a, 0xb89a5a, 0x5f9a8a];
+function hgtT(T, lx, lz) { // bilinear height inside a tile (local metres 0..64)
+  const i = Math.min(TS - 1, Math.max(0, Math.floor(lx))), j = Math.min(TS - 1, Math.max(0, Math.floor(lz))), fx = lx - i, fz = lz - j, H = T.H;
+  const a = H[j * N1 + i], b = H[j * N1 + i + 1], c = H[(j + 1) * N1 + i], d = H[(j + 1) * N1 + i + 1];
+  return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz;
+}
+function inst(geo, mat, list, col) {
+  if (!list.length) return null;
+  const m = new THREE.InstancedMesh(geo, mat, list.length), M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
+  list.forEach((o, k) => { e.set(o.rx || 0, o.ry || 0, o.rz || 0); q.setFromEuler(e); M.compose(new THREE.Vector3(o.x, o.y, o.z), q, new THREE.Vector3(o.sx, o.sy, o.sz)); m.setMatrixAt(k, M); c.setHex(o.c ?? col ?? 0xffffff); if (o.l) c.offsetHSL(0, 0, o.l); m.setColorAt(k, c); });
+  m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  return m;
+}
+function buildObjects(T, withGrass) {
+  geos();
+  const gx0 = T.ti * TS, gy0 = T.tj * TS, L1 = {branch: [], table: [], massive: [], fan: [], rock: [], mgW: [], mgL: [], trunk: [], crown: [], grass: []};
+  for (let j = 0; j < TS; j++) for (let i = 0; i < TS; i++) {
+    const gx = gx0 + i, gy = gy0 + j, v = j * N1 + i, k = T.K[v], h = T.H[v], r = hash(gx * 3 + 1, gy * 7 + 2), r2 = hash(gx + 91, gy - 37), r3 = hash(gx - 13, gy + 57);
+    const px = i + r2, pz = j + r3, x = gx0 + px - ox, z = gy0 + pz - oy, y = hgtT(T, px, pz), depth = tide - y;
+    if (k === 8) { // mangrove
+      if (r < 0.04) { const s = 0.7 + r2 * 0.6, ry = r3 * 6.28; L1.mgW.push({x, y: y - 0.1, z, sx: s, sy: s, sz: s, ry}); L1.mgL.push({x, y: y - 0.1, z, sx: s, sy: s, sz: s, ry, c: 0x2f5a2a, l: (r2 - 0.5) * 0.08}); }
+      continue;
+    }
+    if (k === 7) { // land: trees from the canopy-height layer (10 m cells)
+      if (i % 5 === 0 && j % 5 === 0) { const th = treeAt(gx, gy); if (th > 1.5 && r < 0.55) { const s = Math.min(th, 18); L1.trunk.push({x, y, z, sx: 1 + s / 25, sy: s * 0.5, sz: 1 + s / 25, c: 0x8a7050}); L1.crown.push({x, y: y + s * 0.62, z, sx: s * 0.3 + 1.2, sy: s * 0.26 + 0.9, sz: s * 0.3 + 1.2, ry: r3 * 6, c: [0x4f8a3c, 0x5c9440, 0x46803a][Math.floor(r2 * 3)], l: (r2 - 0.5) * 0.1}); } }
+      continue;
+    }
+    if (depth < 0.05) continue;
+    const W = T.WG.subarray(v * NC, v * NC + NC), df = depth < 1 ? 0.6 : depth < 12 ? 1 : Math.max(0.15, 1 - (depth - 12) / 15);
+    // coral/algae class: colonies, the kind chosen by depth (branching / table in the shallows, massive everywhere)
+    if (r < W[0] * 0.22 * df) {
+      const t = hash(gx + 7, gy + 11), c = CORAL_COL[Math.floor(hash(gx - 5, gy + 3) * CORAL_COL.length)], s = 0.4 + r2 * 0.9, ry = r3 * 6.28;
+      const lim = Math.max(0.3, depth - 0.1);
+      if (t < (depth < 6 ? 0.42 : 0.2)) L1.branch.push({x, y: y - 0.05, z, sx: s, sy: Math.min(s, lim / 0.8), sz: s, ry, c});
+      else if (t < (depth < 6 ? 0.62 : 0.32)) L1.table.push({x, y: y - 0.05, z, sx: s * 1.2, sy: Math.min(s, lim / 0.5), sz: s * 1.2, ry, c});
+      else if (t < 0.9) L1.massive.push({x, y: y - 0.1, z, sx: s, sy: Math.min(s * 1.1, lim / 0.7), sz: s * 0.9, ry, c});
+      else L1.fan.push({x, y, z, sx: s, sy: s, sz: s, ry, c: [0xb04a6a, 0xd08a3a, 0x8a4ab0][Math.floor(r2 * 3)]});
+    }
+    if (r3 < W[1] * 0.05 || r3 < W[3] * 0.06) { const s = W[1] > W[3] ? 0.5 + r * 1.4 : 0.15 + r * 0.25; L1.rock.push({x, y: y - s * 0.2, z, sx: s, sy: s, sz: s * (0.7 + r2 * 0.6), ry: r * 6, c: W[1] > W[3] ? 0x7a7068 : 0xc8b89a, l: (r2 - 0.5) * 0.1}); }
+    if (withGrass && W[4] > 0.25) { const nG = Math.round(W[4] * 2.4 * (depth < 8 ? 1 : 0.5) + (hash(gx * 5, gy * 3) - 0.5)); for (let q = 0; q < nG; q++) { const a = hash(gx * 13 + q, gy * 5 - q), b = hash(gx - q * 7, gy * 11 + q); const xx = gx0 + i + a - ox, zz = gy0 + j + b - oy; L1.grass.push({x: xx, y: hgtT(T, i + a, j + b) - 0.02, z: zz, sx: 1, sy: 0.6 + a * 0.9, sz: 1, ry: b * 6.28, c: 0x5f8a3a, l: (a - 0.5) * 0.12}); } }
+  }
+  const g = new THREE.Group(), M = G.mat;
+  for (const m of [inst(G.branch, M.coral, L1.branch), inst(G.table, M.coral, L1.table), inst(G.massive, M.coral, L1.massive), inst(G.fan, M.fan, L1.fan), inst(G.rock, M.rock, L1.rock),
+    inst(G.mgWood, M.wood, L1.mgW, 0x6b5236), inst(G.mgLeaf, M.leaf, L1.mgL), inst(G.trunk, M.bark, L1.trunk, 0x8a7050), inst(G.crown, M.leaf, L1.crown)]) if (m) g.add(m);
+  const gr = inst(G.grass, M.grass, L1.grass);
+  return {g, gr, counts: Object.fromEntries(Object.entries(L1).map(([k, v]) => [k, v.length]))};
+}
+
+// ---------- far terrain (measured only), with a hole where near tiles are ----------
+function buildFar() {
+  if (far) { scene.remove(far); far.geometry.dispose(); }
+  const n = 2 * FAR / FST + 1, bx = Math.round(ox / FST) * FST - FAR, by = Math.round(oy / FST) * FST - FAR;
+  const P = new Float32Array(n * n * 3), C = new Float32Array(n * n * 3), LUT = A.LUT, sdF = coastDist(bx - FST / 2, by - FST / 2, n, FST);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i, gx = bx + i * FST, gy = by + j * FST; let h = baseH(gx, gy), r, g, b;
+    if (sdF) { const lc = L && L.landColor(gx, gy); h = shore(h, sdF[k], lc && (lc[0] + lc[1] + lc[2]) / 3 > 150 ? 1 : 0); }
+    if (h > Z0) { const c = L && L.landColor(gx, gy) || [190, 180, 140]; [r, g, b] = c; }
+    else { const d = Math.max(0, -h), q = Math.min(Math.round(d * 10), 640) * 3; r = LUT[q]; g = LUT[q + 1]; b = LUT[q + 2]; const bc = L && d < 10 && L.bottomColor(gx, gy, 2); if (bc) { r += (bc[0] - r) * bc[3]; g += (bc[1] - g) * bc[3]; b += (bc[2] - b) * bc[3]; } }
+    P[k * 3] = gx - ox; P[k * 3 + 1] = h - 0.25; P[k * 3 + 2] = gy - oy; C[k * 3] = srgb(r); C[k * 3 + 1] = srgb(g); C[k * 3 + 2] = srgb(b);
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C, 3)); geo.setAttribute('aMat', new THREE.BufferAttribute(new Float32Array(n * n * 2), 2));
+  geo.userData = {n, bx, by};
+  far = new THREE.Mesh(geo, groundMat()); scene.add(far); farHole();
+}
+function farHole() {
+  if (!far) return;
+  const {n, bx, by} = far.geometry.userData, idx = [];
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const cx = bx + (i + 0.5) * FST, cy = by + (j + 0.5) * FST, T = tiles.get(tileKey(Math.floor(cx / TS), Math.floor(cy / TS)));
+    if (T && T.mesh) continue;
+    const a = j * n + i, b = a + 1, c = a + n, d = c + 1; idx.push(a, c, b, b, c, d);
+  }
+  far.geometry.setIndex(idx); far.geometry.computeVertexNormals();
+}
+
+// ---------- map layers reused at true scale (buildings, piers, bridges) ----------
+function buildExtras() {
+  if (extras) { scene.remove(extras); extras.traverse(m => { if (m.geometry) m.geometry.dispose(); }); extras = null; }
+  if (!L) return;
+  extras = new THREE.Group(); extras.position.y = Z0; // those layers use heights above mean sea level
+  const hf = (x, z) => { const s = A.sampleSync(ox + x, oy + z); return !s ? 0 : s.d === A.LAND ? s.elev : 0; };
+  for (const f of [() => L.buildings(ox, oy, 1200, 1), () => L.structures(ox, oy, 1200, 1), () => L.bridges(ox, oy, 1200, 1, hf)]) { try { const m = f(); if (m) extras.add(m); } catch (e) { console.warn(e); } }
+  scene.add(extras);
+}
+
+// ---------- water and sky ----------
+function makeWater() {
+  const c = cvs(256, 256), g = c.getContext('2d'), im = g.createImageData(256, 256);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { // tiling normal map from periodic noise
+    const f = (u, v) => Math.sin(u * 2 * Math.PI / 256 * 3 + Math.sin(v * 2 * Math.PI / 256 * 2) * 1.5) + Math.sin(v * 2 * Math.PI / 256 * 5 + Math.sin(u * 2 * Math.PI / 256 * 4)) * 0.6;
+    const dx = f(x + 1, y) - f(x - 1, y), dy = f(x, y + 1) - f(x, y - 1), i = (y * 256 + x) * 4;
+    im.data[i] = 128 + dx * 60; im.data[i + 1] = 128 + dy * 60; im.data[i + 2] = 255; im.data[i + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  const nt = new THREE.CanvasTexture(c); nt.wrapS = nt.wrapT = THREE.RepeatWrapping; nt.repeat.set(400, 400);
+  const m = new THREE.MeshPhongMaterial({color: 0x2a9fc4, specular: 0xffffff, shininess: 90, normalMap: nt, normalScale: new THREE.Vector2(0.35, 0.35), transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false});
+  const w = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), m); w.rotation.x = -Math.PI / 2; w.renderOrder = 10; w.userData.nt = nt;
+  return w;
+}
+function makeSky() {
+  const g = new THREE.SphereGeometry(9000, 24, 12), p = g.attributes.position, C = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) { const t = Math.max(0, p.getY(i) / 9000); const a = new THREE.Color(0xcfe8f5).lerp(new THREE.Color(0x3a83cf), Math.pow(t, 0.6)); C.set([a.r, a.g, a.b], i * 3); }
+  g.setAttribute('color', new THREE.BufferAttribute(C, 3));
+  return new THREE.Mesh(g, new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false}));
+}
+
+// ---------- avatar ----------
+function makeAvatar() {
+  const g = new THREE.Group(), skin = new THREE.MeshLambertMaterial({color: 0xe0b48a}), suit = new THREE.MeshLambertMaterial({color: 0x1f5f9f}), dark = new THREE.MeshLambertMaterial({color: 0x23323f});
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.55, 4, 10), suit); body.position.y = 1.15; g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12), skin); head.position.y = 1.67; g.add(head);
+  const mask = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.06), dark); mask.position.set(0, 1.7, -0.12); g.add(mask);
+  const limb = (x, y, len, r, mat) => { const p = new THREE.Group(); p.position.set(x, y, 0); const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 4, 8), mat); m.position.y = -len / 2 - r; p.add(m); g.add(p); return p; };
+  g.userData = {legL: limb(-0.1, 0.8, 0.6, 0.08, dark), legR: limb(0.1, 0.8, 0.6, 0.08, dark), armL: limb(-0.28, 1.45, 0.45, 0.06, suit), armR: limb(0.28, 1.45, 0.45, 0.06, suit)};
+  return g;
+}
+
+// ---------- setup ----------
+function setup() {
+  const css = document.createElement('style');
+  css.textContent = `#wv{position:fixed;inset:0;z-index:7;background:#000}#wv[hidden]{display:none}
+#wvc{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#wvhud{position:absolute;top:calc(var(--st,0px) + 8px);left:calc(var(--sl,0px) + 8px);right:calc(var(--sr,0px) + 8px);padding:8px 12px;font-size:13px;pointer-events:none}
+#wvhud .big{font-size:20px;font-weight:700}
+#wvctl{position:absolute;right:calc(var(--sr,0px) + 8px);bottom:calc(var(--sb,0px) + 12px);padding:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end;font-size:13px;max-width:60%}
+#wvctl button{padding:7px 10px;font-size:13px}
+#wvjoy{position:absolute;left:calc(var(--sl,0px) + 20px);bottom:calc(var(--sb,0px) + 24px);width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.15);border:2px solid rgba(255,255,255,.4);touch-action:none}
+#wvknob{position:absolute;left:40px;top:40px;width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.7)}
+#wvud{position:absolute;left:calc(var(--sl,0px) + 156px);bottom:calc(var(--sb,0px) + 30px);display:flex;flex-direction:column;gap:8px}
+#wvud button{width:48px;height:44px;font-size:18px}
+#wvbusy{position:absolute;left:50%;top:40%;transform:translateX(-50%);padding:6px 14px;font-size:13px}
+#wvbusy[hidden]{display:none}
+#wvinfo{position:absolute;left:8px;right:8px;top:20%;margin:auto;max-width:520px;padding:12px 14px;font-size:13px;line-height:1.6}
+#wvinfo[hidden]{display:none}`;
+  document.head.appendChild(css);
+  root = document.createElement('div'); root.id = 'wv'; root.hidden = true;
+  root.innerHTML = `<canvas id="wvc"></canvas>
+<div id="wvhud" class="card"><div class="big" id="wvwhere">—</div><div id="wvsub" style="color:var(--mute)"></div></div>
+<div id="wvjoy"><div id="wvknob"></div></div>
+<div id="wvud"><button id="wvup" class="card">▲</button><button id="wvdn" class="card">▼</button></div>
+<div id="wvctl" class="card">
+  <button id="wvback">◀ 戻る</button>
+  <button id="wvxr" hidden>VRで入る</button>
+  <button id="wvview">一人称</button>
+  <button id="wvrun">歩く</button>
+  <label><input type="checkbox" id="wvimg" checked> 写真で底質補正</label>
+  <span>潮位 <b id="wvtv"></b></span><input type="range" id="wvtide" min="0" max="2.2" step="0.1" style="width:110px">
+  <button id="wvhelp">？</button>
+</div>
+<div id="wvbusy" class="card">地形を作っています…</div>
+<div id="wvinfo" class="card" hidden><b>歩いて見る（VR）</b><br>
+実測は水深10〜20m間隔・陸の高さ2.5m刻みなので、足元1m間隔の細部は次の手がかりから<b>推定で補って生成</b>しています（計測値ではありません）。<br>
+・海岸線: OpenStreetMap の海岸線で砂浜・岸の傾斜を作り直し<br>
+・海底の種類: Allen Coral Atlas（サンゴ・藻／岩／砂／がれき／海草）。水深6mより浅い所は航空写真の色でも判定（明るく滑らか=砂、暗く緑=海草、暗くまだら=礁）して補正<br>
+・サンゴの群体（枝状・テーブル・塊状・ヤギ類）、海草、岩、がれき、マングローブ（ESA WorldCover）、陸の木（樹高データ）を種類ごとに配置<br>
+・高さは最低水面が基準。潮位は石垣の平均水面を約1.0mとした目安です。<br>
+操作: PCは W A S D／矢印で移動、ドラッグで向き、Shiftで走る、Space/C で浮く・沈む。スマホは左の丸で移動、画面ドラッグで向き、▲▼で浮く・沈む。VRゴーグルは左スティックで移動、右スティックで向きと上下。<br>
+<button id="wvok" style="margin-top:8px">閉じる</button></div>`;
+  document.body.appendChild(root);
+
+  renderer = new THREE.WebGLRenderer({canvas: $('wvc'), antialias: true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.xr.enabled = true;
+  scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0xcfe8f5, 200, 3000);
+  hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 1.2); scene.add(hemi);
+  sun = new THREE.DirectionalLight(0xfff4e0, 1.6); sun.position.set(-300, 600, -200); scene.add(sun);
+  sky = makeSky(); scene.add(sky);
+  water = makeWater(); scene.add(water);
+  cam = new THREE.PerspectiveCamera(65, 1, 0.1, 12000);
+  dolly = new THREE.Group(); dolly.add(cam); scene.add(dolly);
+  avatar = makeAvatar(); scene.add(avatar);
+
+  $('wvback').onclick = close;
+  $('wvview').onclick = () => { firstPerson = !firstPerson; $('wvview').textContent = firstPerson ? '三人称' : '一人称'; };
+  $('wvrun').onclick = () => { run = !run; $('wvrun').textContent = run ? '走る' : '歩く'; };
+  $('wvimg').onchange = e => { imgFix = e.target.checked; rebuildAll(); };
+  $('wvtide').value = tide; $('wvtv').textContent = tide.toFixed(1) + 'm';
+  $('wvtide').oninput = e => { tide = +e.target.value; $('wvtv').textContent = tide.toFixed(1) + 'm'; groundMat().userData.U.uTide.value = tide; };
+  $('wvtide').onchange = () => { rebuildObjects(); };
+  $('wvhelp').onclick = () => { $('wvinfo').hidden = false; }; $('wvok').onclick = () => { $('wvinfo').hidden = true; localStorage.setItem('wvinfo', '1'); };
+  const hold = (id, v) => { const b = $(id); b.onpointerdown = e => { vert = v; b.setPointerCapture(e.pointerId); }; b.onpointerup = b.onpointercancel = () => { vert = 0; }; };
+  hold('wvup', 1); hold('wvdn', -1);
+  // joystick
+  const J = $('wvjoy'), K = $('wvknob'); let jid = null;
+  const jmove = e => { const r = J.getBoundingClientRect(); let x = (e.clientX - r.left - 60) / 50, y = (e.clientY - r.top - 60) / 50; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } joy.x = x; joy.y = y; K.style.left = 40 + x * 40 + 'px'; K.style.top = 40 + y * 40 + 'px'; };
+  J.onpointerdown = e => { jid = e.pointerId; J.setPointerCapture(jid); jmove(e); }; J.onpointermove = e => { if (e.pointerId === jid) jmove(e); };
+  J.onpointerup = J.onpointercancel = () => { jid = null; joy.x = joy.y = 0; K.style.left = K.style.top = '40px'; };
+  // look by dragging the view
+  const C = $('wvc'); let drag = null;
+  C.onpointerdown = e => { drag = [e.clientX, e.clientY]; C.setPointerCapture(e.pointerId); };
+  C.onpointermove = e => { if (!drag) return; yaw -= (e.clientX - drag[0]) * 0.005; pitch = Math.max(-1.3, Math.min(1.2, pitch - (e.clientY - drag[1]) * 0.004)); drag = [e.clientX, e.clientY]; };
+  C.onpointerup = C.onpointercancel = () => { drag = null; };
+  addEventListener('keydown', e => { if (!root.hidden) { keys.add(e.code); if (e.code === 'Space') e.preventDefault(); } });
+  addEventListener('keyup', e => keys.delete(e.code));
+  addEventListener('resize', onResize);
+  if (navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok => { if (ok) $('wvxr').hidden = false; }).catch(() => {});
+  $('wvxr').onclick = async () => {
+    try { const s = await navigator.xr.requestSession('immersive-vr', {optionalFeatures: ['local-floor', 'bounded-floor']}); renderer.xr.setReferenceSpaceType('local-floor'); await renderer.xr.setSession(s); firstPerson = true; }
+    catch (e) { A.toast('VRを開始できませんでした（' + e.message + '）'); }
+  };
+  window.__wv = {get pos() { return pos; }, get tiles() { return tiles; }, set yaw(v) { yaw = v; }, set pitch(v) { pitch = v; }, set fp(v) { firstPerson = v; }, move: (dx, dz) => { pos.x += dx; pos.z += dz; pos.y = groundAt(pos.x, pos.z); }, teleport: (gx, gy) => { pos.set(gx - ox, groundAt(gx - ox, gy - oy), gy - oy); }, stats, get busy() { return busy || queue.length > 0; }}; // for testing
+}
+function onResize() { if (!root || root.hidden) return; renderer.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }
+
+// ---------- streaming ----------
+async function ensureData(gx, gy, R) {
+  // a tile still waiting in the app's queue has no promise yet (load() rejects at once), so ask again until all are in
+  const M = A.META, span = M.ch * M.st, keys = ['base'];
+  for (let cj = Math.floor((gy - R) / span); cj <= Math.floor((gy + R) / span); cj++) for (let ci = Math.floor((gx - R) / span); ci <= Math.floor((gx + R) / span); ci++) {
+    const id = ci + '_' + cj; if (A.CSET.has(id)) keys.push('c:' + id); if (A.HSET.has(id)) keys.push('h:' + id);
+  }
+  for (let t = 0; t < 40; t++) {
+    const r = await Promise.allSettled(keys.map(k => A.load(k)));
+    if (r.every(x => x.status === 'fulfilled')) return;
+    await new Promise(ok => setTimeout(ok, 150));
+  }
+}
+function clearAll() {
+  for (const T of tiles.values()) dropTile(T); tiles.clear(); queue = [];
+  if (far) { scene.remove(far); far.geometry.dispose(); far = null; }
+  if (extras) { scene.remove(extras); extras.traverse(m => { if (m.geometry) m.geometry.dispose(); }); extras = null; }
+  lat.clear();
+}
+function dropObjs(T) { for (const k of ['objs', 'grass']) if (T[k]) { scene.remove(T[k]); T[k].traverse(m => { if (m.isInstancedMesh) m.dispose(); }); T[k] = null; } }
+function dropTile(T) { if (T.mesh) { scene.remove(T.mesh); T.mesh.geometry.dispose(); } dropObjs(T); }
+async function start(gx, gy) {
+  busy = true; $('wvbusy').hidden = false; running = false; renderer.setAnimationLoop(null);
+  clearAll();
+  ox = Math.round(gx / TS) * TS; oy = Math.round(gy / TS) * TS;
+  await Promise.all([ensureData(gx, gy, FAR + 400), loadCoast(), L && L.init(A)]);
+  for (const k of ['lo', 'hi']) if (photo[k]) photo[k].tex.dispose();
+  photo.lo = L && L.photoWindow ? L.photoWindow('lo', ox, oy) : null; photo.hi = L && L.photoWindow ? L.photoWindow('hi', ox, oy) : null;
+  await Promise.all([photo.lo && photo.lo.ready, photo.hi && photo.hi.ready]);
+  setPhotoUniforms();
+  buildFar(); buildExtras();
+  pos.set(gx - ox, 0, gy - oy);
+  // start on land near the shore if the spot is deep water, so the first view is of the island
+  pos.y = groundAt(pos.x, pos.z);
+  update(true);
+  while (queue.length) { step(); }
+  pos.y = Math.max(groundAt(pos.x, pos.z), pos.y);
+  busy = false; $('wvbusy').hidden = true;
+  if (!localStorage.getItem('wvinfo')) $('wvinfo').hidden = false;
+  running = true; last = performance.now(); renderer.setAnimationLoop(frame);
+}
+function rebuildAll() { const gx = pos.x + ox, gy = pos.z + oy; start(gx, gy); }
+function rebuildObjects() { for (const T of tiles.values()) dropObjs(T); update(true); }
+function ring(T, ci, cj) { return Math.max(Math.abs(T.ti - ci), Math.abs(T.tj - cj)); }
+// decide which tiles / objects are needed around the walker; the work itself is done a bit per frame (step)
+function update(force) {
+  const gx = pos.x + ox, gy = pos.z + oy, ci = Math.floor(gx / TS), cj = Math.floor(gy / TS);
+  if (!force && update.c === ci + ',' + cj) return; update.c = ci + ',' + cj;
+  queue = [];
+  for (const [k, T] of tiles) { const r = ring(T, ci, cj); if (r > RING + 1) { dropTile(T); tiles.delete(k); } else if (r > OBJ_RING + 1) dropObjs(T); else if (r > GRASS_RING && T.grass) { scene.remove(T.grass); T.grass.traverse(m => { if (m.isInstancedMesh) m.dispose(); }); T.grass = null; } }
+  const want = [];
+  for (let dj = -RING; dj <= RING; dj++) for (let di = -RING; di <= RING; di++) want.push([ci + di, cj + dj, Math.max(Math.abs(di), Math.abs(dj))]);
+  want.sort((a, b) => a[2] - b[2]);
+  for (const [ti, tj, r] of want) {
+    const T = tiles.get(tileKey(ti, tj));
+    if (!T) queue.push({k: 'tile', ti, tj});
+    if (r <= OBJ_RING && (!T || !T.objs || (r <= GRASS_RING && !T.grass))) queue.push({k: 'obj', ti, tj, grass: r <= GRASS_RING});
+  }
+}
+let holeDirty = false;
+function step() {
+  const t0 = performance.now();
+  while (queue.length && performance.now() - t0 < 10) {
+    const q = queue.shift(), key = tileKey(q.ti, q.tj);
+    if (q.k === 'tile') { if (!tiles.has(key)) { tiles.set(key, buildTile(q.ti, q.tj)); holeDirty = true; } }
+    else { const T = tiles.get(key); if (!T) continue; if (!T.objs || (q.grass && !T.grass)) { dropObjs(T); const o = buildObjects(T, q.grass); T.objs = o.g; T.grass = o.gr; T.counts = o.counts; scene.add(o.g); if (o.gr) scene.add(o.gr); } }
+  }
+  if (holeDirty && !queue.some(q => q.k === 'tile')) { farHole(); holeDirty = false; }
+}
+function groundAt(x, z) {
+  const gx = x + ox, gy = z + oy, T = tiles.get(tileKey(Math.floor(gx / TS), Math.floor(gy / TS)));
+  if (T) return hgtT(T, gx - T.ti * TS, gy - T.tj * TS);
+  return baseH(gx, gy);
+}
+function classAt(x, z) {
+  const gx = x + ox, gy = z + oy, T = tiles.get(tileKey(Math.floor(gx / TS), Math.floor(gy / TS)));
+  if (!T) return null; const i = Math.round(gx - T.ti * TS), j = Math.round(gy - T.tj * TS); return T.K[Math.min(TS, j) * N1 + Math.min(TS, i)];
+}
+function stats() { const s = {tiles: tiles.size, queue: queue.length, objs: {}, cls: {}}; for (const T of tiles.values()) for (const k of T.K) s.cls[k] = (s.cls[k] || 0) + 1; for (const T of tiles.values()) if (T.counts) for (const [k, v] of Object.entries(T.counts)) s.objs[k] = (s.objs[k] || 0) + v; s.calls = renderer.info.render.calls; s.tris = renderer.info.render.triangles; return s; }
+
+// ---------- per frame ----------
+const fwd = new THREE.Vector3(), right = new THREE.Vector3();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000 || 0.016); last = now;
+  // input: keyboard, joystick, XR controllers
+  let mx = joy.x, mz = joy.y, up = vert, xrYaw = null;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) mz -= 1; if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1; if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
+  if (keys.has('Space')) up = 1; if (keys.has('KeyC')) up = -1;
+  const fast = run || keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const xr = renderer.xr.isPresenting;
+  if (xr) {
+    const s = renderer.xr.getSession();
+    for (const src of s.inputSources) { const gp = src.gamepad; if (!gp || gp.axes.length < 4) continue;
+      if (src.handedness === 'left') { mx += gp.axes[2]; mz += gp.axes[3]; }
+      else { const ax = gp.axes[2]; if (Math.abs(ax) > 0.7) { if (!frame.snap) { yaw -= Math.sign(ax) * Math.PI / 6; frame.snap = true; } } else frame.snap = false; if (Math.abs(gp.axes[3]) > 0.5) up = -Math.sign(gp.axes[3]); } }
+    const xc = renderer.xr.getCamera(); const e = new THREE.Euler().setFromQuaternion(xc.getWorldQuaternion(new THREE.Quaternion()), 'YXZ'); xrYaw = e.y;
+  }
+  const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
+  const heading = xrYaw ?? yaw;
+  fwd.set(-Math.sin(heading), 0, -Math.cos(heading)); right.set(Math.cos(heading), 0, -Math.sin(heading));
+  const g = groundAt(pos.x, pos.z), inWater = tide - g > 1.2, sp = inWater ? (fast ? 2.2 : 1.0) : (fast ? 5 : 1.4);
+  pos.addScaledVector(fwd, -mz * sp * dt).addScaledVector(right, mx * sp * dt);
+  const g2 = groundAt(pos.x, pos.z);
+  if (tide - g2 > 1.2) { // in water: swim, free up and down between the seabed and the surface
+    pos.y += up * 1.2 * dt; pos.y = Math.min(Math.max(pos.y, g2), tide - 0.9);
+    if (pos.y < g2 + 0.01 && !up) pos.y = g2;
+  } else pos.y += (g2 - pos.y) * Math.min(1, dt * 12);
+  if (pos.y < g2) pos.y = g2;
+  if (Math.hypot(pos.x, pos.z) > RECENTER && !busy) { rebuildAll(); return; }
+  update(false); step();
+  // avatar & camera
+  const moving = ml > 0.05; walkPhase += moving ? dt * sp * 4 : 0;
+  avatar.position.copy(pos); avatar.rotation.y = heading; const U = avatar.userData, sw = moving ? Math.sin(walkPhase) * 0.6 : 0;
+  U.legL.rotation.x = sw; U.legR.rotation.x = -sw; U.armL.rotation.x = -sw * 0.7; U.armR.rotation.x = sw * 0.7;
+  const swim = tide - g2 > 1.2 && pos.y > g2 + 0.3; avatar.rotation.x = swim && moving ? -1.1 : 0;
+  avatar.visible = !firstPerson && !xr;
+  dolly.position.copy(pos); dolly.rotation.set(0, xr ? yaw : 0, 0);
+  if (!xr) {
+    if (firstPerson) { cam.position.set(0, 1.6, 0); cam.rotation.set(pitch, yaw, 0, 'YXZ'); }
+    else {
+      const d = 4.5, back = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch) * d, 1.7 - Math.sin(pitch) * d, Math.cos(yaw) * Math.cos(pitch) * d);
+      cam.position.copy(back); const cg = groundAt(pos.x + back.x, pos.z + back.z) - pos.y + 0.4; if (cam.position.y < cg) cam.position.y = cg;
+      cam.lookAt(dolly.localToWorld(new THREE.Vector3(0, 1.4, 0)));
+    }
+  }
+  // water, underwater look
+  water.position.set(pos.x, tide, pos.z); water.userData.nt.offset.set(now * 0.00001, now * 0.000007); sky.position.copy(pos);
+  const eyeY = xr ? renderer.xr.getCamera().getWorldPosition(new THREE.Vector3()).y : cam.getWorldPosition(new THREE.Vector3()).y, under = eyeY < tide;
+  if (under) { scene.fog.color.setHex(0x1f7f9a); scene.fog.near = 0.5; scene.fog.far = 38; sky.visible = false; scene.background = new THREE.Color(0x1f7f9a); hemi.intensity = 1.0; }
+  else { scene.fog.color.setHex(0xcfe8f5); scene.fog.near = 300; scene.fog.far = 3200; sky.visible = true; scene.background = null; hemi.intensity = 1.2; }
+  if (G.uT) G.uT.value = now / 1000; groundMat().userData.U.uT.value = now / 1000;
+  renderer.render(scene, cam);
+  if (now - hudT > 250) { hudT = now; hud(g2, under); }
+}
+function hud(g, under) {
+  const k = classAt(pos.x, pos.z), depth = tide - g;
+  let what = k === 8 ? 'マングローブ（ESA WorldCover）' : k === 7 ? '陸' : k == null ? '—' : CLS[k];
+  $('wvwhere').textContent = depth > 0.05 ? `水深 ${depth.toFixed(1)} m ・ ${what}` : `${what} ・ 標高 ${Math.max(0, g - Z0).toFixed(1)} m`;
+  const [lat0, lon0] = A.g2ll(pos.x + ox, pos.z + oy);
+  $('wvsub').textContent = `${A.fmtDM(lat0, '北緯', '南緯')} ${A.fmtDM(lon0, '東経', '西経')}${under ? ' ・ 水中' : ''} ・ 細部は推定で補った形`;
+}
