@@ -24,6 +24,7 @@ const SEA_COL = [[150, 120, 92], [118, 108, 98], [226, 214, 176], [196, 178, 146
 let A = null, L = null, root = null, renderer, scene, cam, dolly, avatar, water, sky, sun, hemi;
 let ox = 0, oy = 0;        // scene origin in grid metres (scene x = gx - ox, z = gy - oy)
 let pos = new THREE.Vector3(), yaw = 0, pitch = -0.1, firstPerson = false, run = false, tide = Z0, imgFix = true;
+let capInfo = null, capMesh = null, src = 0; // src: 0 all, 1 measured only, 2 generated tinted
 let tiles = new Map(), queue = [], far = null, extras = null, coast = null, photo = {lo: null, hi: null}, phMat = [];
 let running = false, last = 0, walkPhase = 0, joy = {x: 0, y: 0}, keys = new Set(), vert = 0, hudT = 0, busy = false;
 const $ = id => document.getElementById(id);
@@ -275,7 +276,7 @@ function buildTile(ti, tj) {
   const pc = imgFix ? photoClasses(ph0, hb, photoModel(gx0, gy0)) : null;
   const W = blurClasses(aca, pc, 3);
   const ph = []; // per-vertex: height, class weights for objects
-  const n = N1 * N1, P = new Float32Array(n * 3), C = new Float32Array(n * 3), MW = new Float32Array(n * 2), H = new Float32Array(n), K = new Uint8Array(n), WG = new Float32Array(n * NC);
+  const n = N1 * N1, P = new Float32Array(n * 3), C = new Float32Array(n * 3), MW = new Float32Array(n * 8), H = new Float32Array(n), HW = new Float32Array(n), K = new Uint8Array(n), WG = new Float32Array(n * NC);
   for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
     const v = j * N1 + i, gx = gx0 + i, gy = gy0 + j, x = MG + i, y = MG + j, wi = Math.min(WW - 1, y) * WW + Math.min(WW - 1, x);
     let h = hb[wi], r, g, b;
@@ -286,8 +287,9 @@ function buildTile(ti, tj) {
       h += fbm(gx / 9, gy / 9, 3) * (0.35 - 0.2 * sandy[wi]) + fbm(gx / 1.3, gy / 1.3, 2) * 0.04;
       const lc = L && L.landColor(gx, gy) || [150, 140, 100], k = 0.9 + fbm(gx / 3, gy / 3, 2) * 0.12;
       [r, g, b] = lc.map(c => c * k);
-      if (sandy[wi] > 0.05 && sd && sd[wi] < 35) { const t = (1 - sd[wi] / 35) * sandy[wi]; r += (236 - r) * t; g += (224 - g) * t; b += (188 - b) * t; MW[v * 2] = t * 0.5; }
-      if (wet === 1) { h = Math.min(Math.max(h, Z0 - 0.4), Z0 + 0.9) + fbm(gx / 2, gy / 2, 2) * 0.1; r = 92; g = 80; b = 60; }
+      let tb = 0; if (sandy[wi] > 0.05 && sd && sd[wi] < 35) { tb = (1 - sd[wi] / 35) * sandy[wi]; r += (236 - r) * tb; g += (224 - g) * tb; b += (188 - b) * tb; }
+      MW[v * 8 + 6] = tb; MW[v * 8 + 7] = 1 - tb;
+      if (wet === 1) { h = Math.min(Math.max(h, Z0 - 0.4), Z0 + 0.9) + fbm(gx / 2, gy / 2, 2) * 0.1; r = 92; g = 80; b = 60; MW[v * 8 + 5] = 1; MW[v * 8 + 6] = MW[v * 8 + 7] = 0; }
       K[v] = wet === 1 ? 8 : 7;
     } else {
       let dsum = 0, cr0 = 0, cg0 = 0, cb0 = 0, best = 6, bw = 0;
@@ -296,39 +298,46 @@ function buildTile(ti, tj) {
       h += dsum * fade;
       if (h > Z0 + 0.3) h = Z0 + 0.3 - (h - Z0 - 0.3) * 0.2; // reef tops just break the surface at most
       const k = 0.88 + fbm(gx / 2.5, gy / 2.5, 2) * 0.14 + (best === 0 ? (vnoise(gx * 1.3, gy * 1.3) - 0.5) * 0.25 : 0);
-      r = cr0 * k; g = cg0 * k; b = cb0 * k; K[v] = best; MW[v * 2] = W[wi * NC + 2] + W[wi * NC + 5] * 0.5; MW[v * 2 + 1] = W[wi * NC] + W[wi * NC + 1];
+      r = cr0 * k; g = cg0 * k; b = cb0 * k; K[v] = best;
+      const o = wi * NC; MW[v * 8] = W[o + 2] + W[o + 5] + W[o + 6] * 0.5; MW[v * 8 + 1] = W[o]; MW[v * 8 + 2] = W[o + 3]; MW[v * 8 + 3] = W[o + 1] + W[o + 6] * 0.5; MW[v * 8 + 4] = W[o + 4];
     }
-    H[v] = h; P[v * 3] = gx - ox; P[v * 3 + 1] = h; P[v * 3 + 2] = gy - oy;
+    if (capInfo && capInfo.cells.size) { let lo = Infinity; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const c = capInfo.cells.get((gx + a) + ',' + (gy + b)); if (c !== undefined && c < lo) lo = c; } if (lo < Infinity) { h = Math.min(h, lo - 0.25); K[v] = 9; HW[v] = lo + 0.03; } }
+    H[v] = h; if (K[v] !== 9) HW[v] = h; P[v * 3] = gx - ox; P[v * 3 + 1] = h; P[v * 3 + 2] = gy - oy;
     C[v * 3] = srgb(r); C[v * 3 + 1] = srgb(g); C[v * 3 + 2] = srgb(b);
   }
   // mesh + skirt (hides the seam to the far terrain)
   const idx = [];
   for (let j = 0; j < TS; j++) for (let i = 0; i < TS; i++) { const a = j * N1 + i, b2 = a + 1, c = a + N1, d = c + 1; idx.push(a, c, b2, b2, c, d); }
   const edge = []; for (let i = 0; i < N1; i++) edge.push(i); for (let j = 1; j < N1; j++) edge.push(j * N1 + TS); for (let i = TS - 1; i >= 0; i--) edge.push(TS * N1 + i); for (let j = TS - 1; j > 0; j--) edge.push(j * N1);
-  const P2 = new Float32Array((n + edge.length) * 3), C2 = new Float32Array((n + edge.length) * 3), M2 = new Float32Array((n + edge.length) * 2); P2.set(P); C2.set(C); M2.set(MW);
-  edge.forEach((v, k) => { P2[(n + k) * 3] = P[v * 3]; P2[(n + k) * 3 + 1] = P[v * 3 + 1] - 1.5; P2[(n + k) * 3 + 2] = P[v * 3 + 2]; C2.set(C.subarray(v * 3, v * 3 + 3), (n + k) * 3); M2.set(MW.subarray(v * 2, v * 2 + 2), (n + k) * 2); });
+  const P2 = new Float32Array((n + edge.length) * 3), C2 = new Float32Array((n + edge.length) * 3), M2 = new Float32Array((n + edge.length) * 8); P2.set(P); C2.set(C); M2.set(MW);
+  edge.forEach((v, k) => { P2[(n + k) * 3] = P[v * 3]; P2[(n + k) * 3 + 1] = P[v * 3 + 1] - 1.5; P2[(n + k) * 3 + 2] = P[v * 3 + 2]; C2.set(C.subarray(v * 3, v * 3 + 3), (n + k) * 3); M2.set(MW.subarray(v * 8, v * 8 + 8), (n + k) * 8); });
   for (let k = 0; k < edge.length; k++) { const a = edge[k], b2 = edge[(k + 1) % edge.length], c = n + k, d = n + (k + 1) % edge.length; idx.push(a, b2, c, b2, d, c); }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(P2, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C2, 3)); geo.setAttribute('aMat', new THREE.BufferAttribute(M2, 2));
+  geo.setAttribute('position', new THREE.BufferAttribute(P2, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C2, 3)); const IB = new THREE.InterleavedBuffer(M2, 8); geo.setAttribute('aW0', new THREE.InterleavedBufferAttribute(IB, 4, 0)); geo.setAttribute('aW1', new THREE.InterleavedBufferAttribute(IB, 4, 4));
   geo.setIndex(idx); geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, groundMat());
-  const T = {ti, tj, mesh, H, K, WG, objs: null, grass: null, ring: 99};
+  const T = {ti, tj, mesh, H, HW, K, WG, objs: null, grass: null, ring: 99};
   scene.add(mesh);
   return T;
 }
 const srgb = c => { c = Math.max(0, Math.min(255, c)) / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
 
-// ground material: vertex colours, with the aerial photo mixed in where there is one (fading with depth)
-let gMat = null;
-function groundMat() {
-  if (gMat) return gMat;
-  gMat = new THREE.MeshLambertMaterial({vertexColors: true});
-  const U = {uPhL: {value: null}, uPhH: {value: null}, uEL: {value: 1}, uEH: {value: 1}, uTide: {value: tide}, uMix: {value: 0.75}, uT: {value: 0}};
-  gMat.userData.U = U;
-  gMat.onBeforeCompile = sh => {
+// ground material: vertex colours, with the aerial photo mixed in where there is one (fading with depth),
+// generated texture tiles per seabed class (data/v3/gen/*.png, optional) and the "generated" tint for the near tiles.
+// Two materials share the uniforms: near tiles (1 m, generated detail, define GEN) and the far terrain (measured only).
+const TEX = ['sand', 'reef', 'rubble', 'rock', 'seagrass', 'mud', 'beach', 'grass'];
+let gMat = null, fMat = null;
+const U = {uPhL: {value: null}, uPhH: {value: null}, uEL: {value: 1}, uEH: {value: 1}, uTide: {value: tide}, uMix: {value: 0.75}, uT: {value: 0}, uTint: {value: 0}, uRip: {value: 1}};
+TEX.forEach((_, i) => { U['uX' + i] = {value: null}; U['uA' + i] = {value: new THREE.Vector3(1, 1, 1)}; });
+function makeGround(gen) {
+  const m = new THREE.MeshLambertMaterial({vertexColors: true});
+  if (gen) m.defines = {GEN: 1};
+  m.userData.U = U;
+  m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, U);
-    sh.vertexShader = 'attribute vec2 aMat;\nvarying vec2 vMat;\nvarying vec3 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz; vMat = aMat;');
-    sh.fragmentShader = `varying vec3 vW;\nvarying vec2 vMat;\nuniform sampler2D uPhL, uPhH;\nuniform float uEL, uEH, uTide, uMix, uT;
+    sh.vertexShader = 'attribute vec4 aW0, aW1;\nvarying vec4 vW0, vW1;\nvarying vec3 vW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz; vW0 = aW0; vW1 = aW1;');
+    sh.fragmentShader = `varying vec3 vW;\nvarying vec4 vW0, vW1;\nuniform sampler2D uPhL, uPhH;\nuniform float uEL, uEH, uTide, uMix, uT, uTint, uRip;
+${TEX.map((_, i) => `uniform sampler2D uX${i}; uniform vec3 uA${i};`).join('\n')}
 float caus(vec2 p, float t) { vec2 q = p + vec2(sin(p.y * 1.3 + t), cos(p.x * 1.1 - t * 0.8)); float v = sin(q.x * 2.1) + sin(q.y * 2.3) + sin((q.x + q.y) * 1.7 + t); return pow(max(0.0, 1.0 - abs(v) * 0.6), 3.0); }
 ` + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
       vec2 tl = vec2((vW.x + uEL) / (2.0 * uEL), 1.0 - (vW.z + uEL) / (2.0 * uEL));
@@ -341,22 +350,51 @@ float caus(vec2 p, float t) { vec2 q = p + vec2(sin(p.y * 1.3 + t), cos(p.x * 1.
       // the photo of the shallows already contains the water colour: lift it back toward the bottom colour a bit
       vec3 pc = p.rgb * mix(1.0, 1.35, under);
       diffuseColor.rgb = mix(diffuseColor.rgb, pc, k);
-      // generated fine detail below the 1 m mesh: sand ripples, reef mottling; sunlight caustics in the shallows
+#ifdef GEN
+      // generated fine detail below the 1 m mesh. Texture tiles (4 m, normalised by their mean colour so the
+      // measured colour stays) where they exist, else procedural sand ripples and reef mottling
+      vec2 tu = vW.xz / 4.0;
+      vec3 det = vec3(0.0); float ws = 0.0;
+      ${TEX.map((_, i) => `{ float w = ${i < 4 ? 'vW0' : 'vW1'}.${'xyzw'[i % 4]}; if (w > 0.01) { det += w * texture2D(uX${i}, tu).rgb / uA${i}; ws += w; } }`).join('\n      ')}
+      diffuseColor.rgb *= det + (1.0 - min(ws, 1.0));
       float rp = dot(vW.xz, vec2(0.83, 0.55)) * 7.2 + sin(vW.x * 0.31 + vW.z * 0.17) * 2.0 + sin(vW.z * 0.9 - vW.x * 0.2) * 0.8;
-      diffuseColor.rgb *= 1.0 + 0.13 * sin(rp) * vMat.x;
+      diffuseColor.rgb *= 1.0 + 0.13 * sin(rp) * vW0.x * uRip;
       float mt = sin(vW.x * 3.1 + sin(vW.z * 2.3)) * sin(vW.z * 2.7 + sin(vW.x * 1.9));
-      diffuseColor.rgb *= 1.0 + 0.18 * mt * vMat.y;
+      diffuseColor.rgb *= 1.0 + 0.18 * mt * (vW0.y + vW0.w) * uRip;
+      // "show what was generated": the 1 m ground is estimated, tint it
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.55, 0.15), 0.35 * uTint);
+#endif
       float dep = uTide - vW.y;
       if (dep > 0.0) diffuseColor.rgb += vec3(0.55, 0.65, 0.6) * caus(vW.xz * 0.9, uT * 0.9) * 0.35 * exp(-dep / 7.0);`);
   };
-  return gMat;
+  return m;
+}
+function groundMat() { return gMat || (gMat = makeGround(true)); }
+function farMat() { return fMat || (fMat = makeGround(false)); }
+// optional generated texture tiles (Antigravity / Nano Banana, data/v3/gen/<name>.png): plain files
+let texTried = false;
+async function loadTextures() {
+  if (texTried) return; texTried = true;
+  const white = blankTex(255); let any = false;
+  await Promise.all(TEX.map(async (name, i) => {
+    U['uX' + i].value = white;
+    try {
+      const r = await fetch('data/v3/gen/' + name + '.png'); if (!r.ok) return;
+      const bmp = await createImageBitmap(await r.blob()), c = cvs(64, 64), g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(bmp, 0, 0, 64, 64);
+      const d = g.getImageData(0, 0, 64, 64).data, a = [0, 0, 0]; for (let k = 0; k < d.length; k += 4) for (let q = 0; q < 3; q++) a[q] += srgb(d[k + q]);
+      U['uA' + i].value.set(...a.map(v => Math.max(0.02, v / 4096)));
+      const t = new THREE.Texture(bmp); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true;
+      U['uX' + i].value = t; any = true; if (name === 'sand') U.uRip.value = 0.3;
+    } catch (e) { /* not there: procedural detail only */ }
+  }));
+  window.__wvTex = any;
 }
 function setPhotoUniforms() {
-  const U = groundMat().userData.U, blank = blankTex();
+  const blank = blankTex();
   U.uPhL.value = photo.lo ? photo.lo.tex : blank; U.uEL.value = photo.lo ? photo.lo.E : 1;
   U.uPhH.value = photo.hi ? photo.hi.tex : blank; U.uEH.value = photo.hi ? photo.hi.E : 1;
 }
-let blank = null; const blankTex = () => blank || (blank = new THREE.DataTexture(new Uint8Array(4), 1, 1));
+const blanks = {}; const blankTex = (v = 0) => blanks[v] || (blanks[v] = Object.assign(new THREE.DataTexture(new Uint8Array([v, v, v, v]), 1, 1), {needsUpdate: true}));
 
 // ---------- objects ----------
 const G = {};
@@ -415,8 +453,8 @@ function geos() {
   G.ready = true; return G;
 }
 const CORAL_COL = [0x8a6a4a, 0xc9b48a, 0x9a6aa0, 0x6f8fb8, 0x7d8a58, 0xc58a8a, 0xb89a5a, 0x5f9a8a];
-function hgtT(T, lx, lz) { // bilinear height inside a tile (local metres 0..64)
-  const i = Math.min(TS - 1, Math.max(0, Math.floor(lx))), j = Math.min(TS - 1, Math.max(0, Math.floor(lz))), fx = lx - i, fz = lz - j, H = T.H;
+function hgtT(T, lx, lz, walk) { // bilinear height inside a tile (local metres 0..64); walk: the surface to stand on (filmed ground wins)
+  const i = Math.min(TS - 1, Math.max(0, Math.floor(lx))), j = Math.min(TS - 1, Math.max(0, Math.floor(lz))), fx = lx - i, fz = lz - j, H = walk ? T.HW : T.H;
   const a = H[j * N1 + i], b = H[j * N1 + i + 1], c = H[(j + 1) * N1 + i], d = H[(j + 1) * N1 + i + 1];
   return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz;
 }
@@ -432,6 +470,7 @@ function buildObjects(T, withGrass) {
   const gx0 = T.ti * TS, gy0 = T.tj * TS, L1 = {branch: [], table: [], massive: [], fan: [], rock: [], mgW: [], mgL: [], trunk: [], crown: [], grass: []};
   for (let j = 0; j < TS; j++) for (let i = 0; i < TS; i++) {
     const gx = gx0 + i, gy = gy0 + j, v = j * N1 + i, k = T.K[v], h = T.H[v], r = hash(gx * 3 + 1, gy * 7 + 2), r2 = hash(gx + 91, gy - 37), r3 = hash(gx - 13, gy + 57);
+    if (k === 9 || capFoot(gx, gy)) continue;
     const px = i + r2, pz = j + r3, x = gx0 + px - ox, z = gy0 + pz - oy, y = hgtT(T, px, pz), depth = tide - y;
     if (k === 8) { // mangrove
       if (r < 0.04) { const s = 0.7 + r2 * 0.6, ry = r3 * 6.28; L1.mgW.push({x, y: y - 0.1, z, sx: s, sy: s, sz: s, ry}); L1.mgL.push({x, y: y - 0.1, z, sx: s, sy: s, sz: s, ry, c: 0x2f5a2a, l: (r2 - 0.5) * 0.08}); }
@@ -474,16 +513,16 @@ function buildFar() {
     else { const d = Math.max(0, -h), q = Math.min(Math.round(d * 10), 640) * 3; r = LUT[q]; g = LUT[q + 1]; b = LUT[q + 2]; const bc = L && d < 10 && L.bottomColor(gx, gy, 2); if (bc) { r += (bc[0] - r) * bc[3]; g += (bc[1] - g) * bc[3]; b += (bc[2] - b) * bc[3]; } }
     P[k * 3] = gx - ox; P[k * 3 + 1] = h - 0.25; P[k * 3 + 2] = gy - oy; C[k * 3] = srgb(r); C[k * 3 + 1] = srgb(g); C[k * 3 + 2] = srgb(b);
   }
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C, 3)); geo.setAttribute('aMat', new THREE.BufferAttribute(new Float32Array(n * n * 2), 2));
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('color', new THREE.BufferAttribute(C, 3)); const IB = new THREE.InterleavedBuffer(new Float32Array(n * n * 8), 8); geo.setAttribute('aW0', new THREE.InterleavedBufferAttribute(IB, 4, 0)); geo.setAttribute('aW1', new THREE.InterleavedBufferAttribute(IB, 4, 4));
   geo.userData = {n, bx, by};
-  far = new THREE.Mesh(geo, groundMat()); scene.add(far); farHole();
+  far = new THREE.Mesh(geo, farMat()); scene.add(far); farHole();
 }
 function farHole() {
   if (!far) return;
   const {n, bx, by} = far.geometry.userData, idx = [];
   for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
     const cx = bx + (i + 0.5) * FST, cy = by + (j + 0.5) * FST, T = tiles.get(tileKey(Math.floor(cx / TS), Math.floor(cy / TS)));
-    if (T && T.mesh) continue;
+    if (T && T.mesh && src !== 1) continue;
     const a = j * n + i, b = a + 1, c = a + n, d = c + 1; idx.push(a, c, b, b, c, d);
   }
   far.geometry.setIndex(idx); far.geometry.computeVertexNormals();
@@ -497,6 +536,52 @@ function buildExtras() {
   const hf = (x, z) => { const s = A.sampleSync(ox + x, oy + z); return !s ? 0 : s.d === A.LAND ? s.elev : 0; };
   for (const f of [() => L.buildings(ox, oy, 1200, 1), () => L.structures(ox, oy, 1200, 1), () => L.bridges(ox, oy, 1200, 1, hf)]) { try { const m = f(); if (m) extras.add(m); } catch (e) { console.warn(e); } }
   scene.add(extras);
+}
+
+// ---------- filmed places (walk3d.js: closed solids from the user's own videos) = the measured layer ----------
+// They win over everything generated: the 1 m ground is pushed under their ground surface and no generated
+// objects are placed on their footprint. Heights of a scene are relative, so its ground (median of ground.glb)
+// is set on the map height at its origin.
+async function loadCaptured() {
+  capInfo = {cells: new Map(), foot: new Set(), scenes: []};
+  if (typeof W3 === 'undefined' || !W3.solids) return;
+  let list; try { list = await W3.solids(); } catch (e) { return; }
+  const M = A.META;
+  for (const sc of list) {
+    const sx = sc.origin[0] - M.x0, sy = M.y0 - sc.origin[1];
+    if (Math.hypot(sx - ox, sy - oy) > FAR) continue;
+    const zs = []; for (const p of sc.parts) if (p.name.startsWith('ground') || sc.parts.length === 1) for (const pr of p.prims) for (let i = 2; i < pr.pos.length; i += 21) zs.push(pr.pos[i]);
+    zs.sort((a, b) => a - b); const z0 = zs.length ? zs[zs.length >> 1] : 0, base = baseH(sx, sy);
+    const info = {sx, sy, z0, base, parts: sc.parts, name: sc.name};
+    for (const p of sc.parts) for (const pr of p.prims) for (let i = 0; i < pr.pos.length; i += 3) {
+      const gx = sx + pr.pos[i], gy = sy - pr.pos[i + 1], y = base + pr.pos[i + 2] - z0, ci = Math.floor(gx), cj = Math.floor(gy);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) capInfo.foot.add((ci + a) + ',' + (cj + b));
+      if (p.name.startsWith('ground')) { const k = ci + ',' + cj, h = capInfo.cells.get(k); if (h === undefined || y < h) capInfo.cells.set(k, y); }
+    }
+    capInfo.scenes.push(info);
+  }
+}
+function buildCaptured() {
+  if (capMesh) { scene.remove(capMesh); capMesh.traverse(m => { if (m.geometry) { m.geometry.dispose(); m.material.dispose(); } }); capMesh = null; }
+  if (!capInfo || !capInfo.scenes.length) return;
+  const grp = new THREE.Group();
+  for (const sc of capInfo.scenes) for (const p of sc.parts) for (const pr of p.prims) {
+    const n = pr.pos.length / 3, v = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { v[3 * i] = sc.sx + pr.pos[3 * i] - ox; v[3 * i + 1] = sc.base + pr.pos[3 * i + 2] - sc.z0 + 0.03; v[3 * i + 2] = sc.sy - pr.pos[3 * i + 1] - oy; }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(v, 3)); g.setAttribute('color', new THREE.BufferAttribute(pr.col, 3));
+    if (pr.idx) g.setIndex(new THREE.BufferAttribute(pr.idx, 1)); g.computeVertexNormals();
+    grp.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide})));
+  }
+  capMesh = grp; scene.add(grp);
+}
+const capFoot = (gx, gy) => !!capInfo && capInfo.foot.has(Math.floor(gx) + ',' + Math.floor(gy));
+
+// ---------- measured / generated view ----------
+function applySrc() {
+  U.uTint.value = src === 2 ? 1 : 0;
+  if (G.mat) for (const k of ['coral', 'rock', 'grass', 'fan', 'wood', 'bark', 'leaf']) { G.mat[k].emissive.setHex(src === 2 ? 0x7a3a00 : 0); }
+  for (const T of tiles.values()) { if (T.mesh) T.mesh.visible = src !== 1; if (T.objs) T.objs.visible = src !== 1; if (T.grass) T.grass.visible = src !== 1; }
+  farHole();
 }
 
 // ---------- water and sky ----------
@@ -560,6 +645,7 @@ function setup() {
   <button id="wvview">一人称</button>
   <button id="wvrun">歩く</button>
   <label><input type="checkbox" id="wvimg" checked> 写真で底質補正</label>
+  <select id="wvsrc"><option value="0">実測＋補完</option><option value="1">実測だけ</option><option value="2">補完を色付き</option></select>
   <span>潮位 <b id="wvtv"></b></span><input type="range" id="wvtide" min="0" max="2.2" step="0.1" style="width:110px">
   <button id="wvhelp">？</button>
 </div>
@@ -569,6 +655,7 @@ function setup() {
 ・海岸線: OpenStreetMap の海岸線で砂浜・岸の傾斜を作り直し<br>
 ・海底の種類: Allen Coral Atlas（サンゴ・藻／岩／砂／がれき／海草）。水深6mより浅い所は航空写真の色でも判定（明るく滑らか=砂、暗く緑=海草、暗くまだら=礁）して補正<br>
 ・サンゴの群体（枝状・テーブル・塊状・ヤギ類）、海草、岩、がれき、マングローブ（ESA WorldCover）、陸の木（樹高データ）を種類ごとに配置<br>
+・撮影した立体（実測）がある所は、それを優先して表示します。「実測だけ」で補った部分を隠し、「補完を色付き」で補った部分をだいだい色にします。<br>
 ・高さは最低水面が基準。潮位は石垣の平均水面を約1.0mとした目安です。<br>
 操作: PCは W A S D／矢印で移動、ドラッグで向き、Shiftで走る、Space/C で浮く・沈む。スマホは左の丸で移動、画面ドラッグで向き、▲▼で浮く・沈む。VRゴーグルは左スティックで移動、右スティックで向きと上下。<br>
 <button id="wvok" style="margin-top:8px">閉じる</button></div>`;
@@ -591,8 +678,9 @@ function setup() {
   $('wvview').onclick = () => { firstPerson = !firstPerson; $('wvview').textContent = firstPerson ? '三人称' : '一人称'; };
   $('wvrun').onclick = () => { run = !run; $('wvrun').textContent = run ? '走る' : '歩く'; };
   $('wvimg').onchange = e => { imgFix = e.target.checked; rebuildAll(); };
+  $('wvsrc').onchange = e => { src = +e.target.value; applySrc(); };
   $('wvtide').value = tide; $('wvtv').textContent = tide.toFixed(1) + 'm';
-  $('wvtide').oninput = e => { tide = +e.target.value; $('wvtv').textContent = tide.toFixed(1) + 'm'; groundMat().userData.U.uTide.value = tide; };
+  $('wvtide').oninput = e => { tide = +e.target.value; $('wvtv').textContent = tide.toFixed(1) + 'm'; U.uTide.value = tide; };
   $('wvtide').onchange = () => { rebuildObjects(); };
   $('wvhelp').onclick = () => { $('wvinfo').hidden = false; }; $('wvok').onclick = () => { $('wvinfo').hidden = true; localStorage.setItem('wvinfo', '1'); };
   const hold = (id, v) => { const b = $(id); b.onpointerdown = e => { vert = v; b.setPointerCapture(e.pointerId); }; b.onpointerup = b.onpointercancel = () => { vert = 0; }; };
@@ -636,6 +724,7 @@ function clearAll() {
   for (const T of tiles.values()) dropTile(T); tiles.clear(); queue = [];
   if (far) { scene.remove(far); far.geometry.dispose(); far = null; }
   if (extras) { scene.remove(extras); extras.traverse(m => { if (m.geometry) m.geometry.dispose(); }); extras = null; }
+  if (capMesh) { scene.remove(capMesh); capMesh.traverse(m => { if (m.geometry) { m.geometry.dispose(); m.material.dispose(); } }); capMesh = null; }
   lat.clear();
 }
 function dropObjs(T) { for (const k of ['objs', 'grass']) if (T[k]) { scene.remove(T[k]); T[k].traverse(m => { if (m.isInstancedMesh) m.dispose(); }); T[k] = null; } }
@@ -649,7 +738,8 @@ async function start(gx, gy) {
   photo.lo = L && L.photoWindow ? L.photoWindow('lo', ox, oy) : null; photo.hi = L && L.photoWindow ? L.photoWindow('hi', ox, oy) : null;
   await Promise.all([photo.lo && photo.lo.ready, photo.hi && photo.hi.ready]);
   setPhotoUniforms();
-  buildFar(); buildExtras();
+  await Promise.all([loadTextures(), loadCaptured()]);
+  buildFar(); buildExtras(); buildCaptured(); geos(); applySrc();
   pos.set(gx - ox, 0, gy - oy);
   // start on land near the shore if the spot is deep water, so the first view is of the island
   pos.y = groundAt(pos.x, pos.z);
@@ -683,14 +773,14 @@ function step() {
   const t0 = performance.now();
   while (queue.length && performance.now() - t0 < 10) {
     const q = queue.shift(), key = tileKey(q.ti, q.tj);
-    if (q.k === 'tile') { if (!tiles.has(key)) { tiles.set(key, buildTile(q.ti, q.tj)); holeDirty = true; } }
-    else { const T = tiles.get(key); if (!T) continue; if (!T.objs || (q.grass && !T.grass)) { dropObjs(T); const o = buildObjects(T, q.grass); T.objs = o.g; T.grass = o.gr; T.counts = o.counts; scene.add(o.g); if (o.gr) scene.add(o.gr); } }
+    if (q.k === 'tile') { if (!tiles.has(key)) { const T = buildTile(q.ti, q.tj); T.mesh.visible = src !== 1; tiles.set(key, T); holeDirty = true; } }
+    else { const T = tiles.get(key); if (!T) continue; if (!T.objs || (q.grass && !T.grass)) { dropObjs(T); const o = buildObjects(T, q.grass); T.objs = o.g; T.grass = o.gr; T.counts = o.counts; o.g.visible = src !== 1; if (o.gr) o.gr.visible = src !== 1; scene.add(o.g); if (o.gr) scene.add(o.gr); } }
   }
   if (holeDirty && !queue.some(q => q.k === 'tile')) { farHole(); holeDirty = false; }
 }
 function groundAt(x, z) {
   const gx = x + ox, gy = z + oy, T = tiles.get(tileKey(Math.floor(gx / TS), Math.floor(gy / TS)));
-  if (T) return hgtT(T, gx - T.ti * TS, gy - T.tj * TS);
+  if (T) return hgtT(T, gx - T.ti * TS, gy - T.tj * TS, true);
   return baseH(gx, gy);
 }
 function classAt(x, z) {
@@ -732,8 +822,8 @@ function frame(now) {
   update(false); step();
   // avatar & camera
   const moving = ml > 0.05; walkPhase += moving ? dt * sp * 4 : 0;
-  avatar.position.copy(pos); avatar.rotation.y = heading; const U = avatar.userData, sw = moving ? Math.sin(walkPhase) * 0.6 : 0;
-  U.legL.rotation.x = sw; U.legR.rotation.x = -sw; U.armL.rotation.x = -sw * 0.7; U.armR.rotation.x = sw * 0.7;
+  avatar.position.copy(pos); avatar.rotation.y = heading; const AU = avatar.userData, sw = moving ? Math.sin(walkPhase) * 0.6 : 0;
+  AU.legL.rotation.x = sw; AU.legR.rotation.x = -sw; AU.armL.rotation.x = -sw * 0.7; AU.armR.rotation.x = sw * 0.7;
   const swim = tide - g2 > 1.2 && pos.y > g2 + 0.3; avatar.rotation.x = swim && moving ? -1.1 : 0;
   avatar.visible = !firstPerson && !xr;
   dolly.position.copy(pos); dolly.rotation.set(0, xr ? yaw : 0, 0);
@@ -750,13 +840,13 @@ function frame(now) {
   const eyeY = xr ? renderer.xr.getCamera().getWorldPosition(new THREE.Vector3()).y : cam.getWorldPosition(new THREE.Vector3()).y, under = eyeY < tide;
   if (under) { scene.fog.color.setHex(0x1f7f9a); scene.fog.near = 0.5; scene.fog.far = 38; sky.visible = false; scene.background = new THREE.Color(0x1f7f9a); hemi.intensity = 1.0; }
   else { scene.fog.color.setHex(0xcfe8f5); scene.fog.near = 300; scene.fog.far = 3200; sky.visible = true; scene.background = null; hemi.intensity = 1.2; }
-  if (G.uT) G.uT.value = now / 1000; groundMat().userData.U.uT.value = now / 1000;
+  if (G.uT) G.uT.value = now / 1000; U.uT.value = now / 1000;
   renderer.render(scene, cam);
   if (now - hudT > 250) { hudT = now; hud(g2, under); }
 }
 function hud(g, under) {
   const k = classAt(pos.x, pos.z), depth = tide - g;
-  let what = k === 8 ? 'マングローブ（ESA WorldCover）' : k === 7 ? '陸' : k == null ? '—' : CLS[k];
+  let what = k === 9 ? '撮影した立体（実測）' : k === 8 ? 'マングローブ（ESA WorldCover）' : k === 7 ? '陸' : k == null ? '—' : CLS[k];
   $('wvwhere').textContent = depth > 0.05 ? `水深 ${depth.toFixed(1)} m ・ ${what}` : `${what} ・ 標高 ${Math.max(0, g - Z0).toFixed(1)} m`;
   const [lat0, lon0] = A.g2ll(pos.x + ox, pos.z + oy);
   $('wvsub').textContent = `${A.fmtDM(lat0, '北緯', '南緯')} ${A.fmtDM(lon0, '東経', '西経')}${under ? ' ・ 水中' : ''} ・ 細部は推定で補った形`;
