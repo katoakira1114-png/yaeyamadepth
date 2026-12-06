@@ -1,8 +1,9 @@
 {
-"build": 1796550787,
+"build": 1796550794,
 "files": {
 "app.js": "eb7bf81746d09444a83d235ceca168d531a9b2fb",
 "apple-touch-icon.png": "3af0f93b82791d4b7222f49bccd115256cfb53ee",
+"basemap.js": "8b6a8cf8cff042653b6b4f27690c9307d042ee19",
 "capture.js": "a0295c98d41ac912cc098f486d8f466d9c67be49",
 "data/base.png.enc": "abe13ab307a235e517cd7338952ec1349fc41e02",
 "data/c/0_10.png.enc": "e7b106cb847b90198a5a9501f29c7ecf57aaf0e4",
