@@ -28,16 +28,48 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = fals
 // ---------- track ----------
 // points are [time ms, lat, lon, accuracy m]; one record per day ("trk:YYYY-MM-DD")
 let trk = {day: dayKey(Date.now()), pts: []}, trkDirty = false, shownDay = dayKey(Date.now()), shownPts = null, showTrack = true;
-async function loadTrack(day) { return (await kv.get('trk:' + day).catch(() => null)) || []; }
+// GPS fixes sometimes arrive late or stale (a background batch delivered after the app wakes, or an old cached fix
+// repeated between fresh ones). Drawn in arrival order they make long spokes back to an old place, so a track is kept
+// in time order and lone far-off points (out and straight back at an impossible speed) are dropped.
+const gdist = (p, q) => { const [a, b] = ll2g(p[1], p[2]), [c, d] = ll2g(q[1], q[2]); return Math.hypot(a - c, b - d); };
+function isSpike(a, s, b) { // s jumps away from a and comes straight back to b
+  const d1 = gdist(a, s), d2 = gdist(s, b), d0 = gdist(a, b), v1 = d1 / Math.max(1, (s[0] - a[0]) / 1000), v2 = d2 / Math.max(1, (b[0] - s[0]) / 1000);
+  return d1 > 80 && d2 > 80 && d0 < 0.5 * Math.min(d1, d2) && (v1 > 25 || v2 > 25);
+}
+function cleanTrack(pts) {
+  let o = pts.filter(p => p && isFinite(p[0]) && isFinite(p[1]) && isFinite(p[2])).sort((a, b) => a[0] - b[0]);
+  o = o.filter((p, i) => !i || p[0] !== o[i - 1][0]);
+  for (let pass = 0; pass < 4; pass++) {
+    const keep = [o[0]];
+    for (let i = 1; i < o.length - 1; i++) if (!isSpike(keep[keep.length - 1], o[i], o[i + 1])) keep.push(o[i]);
+    if (o.length > 1) keep.push(o[o.length - 1]);
+    if (keep.length === o.length) break;
+    o = keep;
+  }
+  if (o.length > 2) { const n = o.length, a = o[n - 3], b = o[n - 2], c = o[n - 1]; // a lone far point at the very end
+    if (gdist(b, c) > 500 && gdist(b, c) / Math.max(1, (c[0] - b[0]) / 1000) > 70 && gdist(a, b) < 200) o.pop(); }
+  return o.filter(Boolean);
+}
+async function loadTrack(day) {
+  const raw = (await kv.get('trk:' + day).catch(() => null)) || [], pts = cleanTrack(raw);
+  if (pts.length !== raw.length || pts.some((p, i) => p !== raw[i])) { // keep the original once, then store the cleaned track
+    if (!(await kv.get('trkraw:' + day).catch(() => null))) await kv.set('trkraw:' + day, raw).catch(() => {});
+    await kv.set('trk:' + day, pts).catch(() => {});
+  }
+  return pts;
+}
 async function saveTrack() { if (!trkDirty) return; trkDirty = false; await kv.set('trk:' + trk.day, trk.pts).catch(() => { trkDirty = true; }); }
 setInterval(saveTrack, 15000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveTrack(); else if (wakeOn) requestWake(); });
 addEventListener('pagehide', saveTrack);
 function curShown() { return shownDay === trk.day ? trk.pts : (shownPts || []); }
 
+let trkLoaded = false, trkPending = [];
 function onFix(p) {
   const {latitude: lat, longitude: lon, accuracy: acc} = p.coords, t = p.timestamp || Date.now();
   if (acc > 50) return;
+  if (!trkLoaded) { trkPending.push(p); return; } // today's saved track is still loading: don't start a second one
+  if (Date.now() - t > 10 * 60000 && dayKey(t) !== trk.day) return; // a stale fix from another day
   const day = dayKey(t);
   if (day !== trk.day) { saveTrack(); if (shownDay === trk.day) shownDay = day; trk = {day, pts: []}; }
   const last = trk.pts[trk.pts.length - 1];
@@ -46,7 +78,11 @@ function onFix(p) {
     if (m < 5 && t - last[0] < 60000) return;
     if (m < 1) return;
   }
-  trk.pts.push([t, +lat.toFixed(6), +lon.toFixed(6), Math.round(acc)]); trkDirty = true;
+  const q = [t, +lat.toFixed(6), +lon.toFixed(6), Math.round(acc)];
+  if (last && t < last[0]) { trk.pts.push(q); trk.pts.sort((a, b) => a[0] - b[0]); } else trk.pts.push(q); // late delivery: keep time order
+  const n = trk.pts.length; // the point before this one went far away and came straight back: drop it
+  if (n >= 3 && isSpike(trk.pts[n - 3], trk.pts[n - 2], trk.pts[n - 1])) trk.pts.splice(n - 2, 1);
+  trkDirty = true;
   clearTimeout(onFix.h);
   if (document.hidden) saveTrack(); else onFix.h = setTimeout(saveTrack, 2000); // the page can be killed at any moment on a phone
   window.dispatchEvent(new Event('trackchange'));
@@ -460,6 +496,7 @@ let botMode = 0, botImgs = {};
 const BOTF = {1: 'data/v3/bottom_sat.webp', 2: 'data/v3/bottom.webp', 3: 'data/v3/benthic.webp', 4: 'data/v3/wetland.webp'};
 $('bBot').onclick = async () => {
   botMode = (botMode + 1) % 5; $('bBot').classList.toggle('on', botMode > 0);
+  for (const k of Object.keys(botImgs)) if (+k !== botMode) { try { botImgs[k].close(); } catch (e) {} delete botImgs[k]; } // 5672×4080 ≈ 90 MB each: keep only the one on show
   if (botMode && !botImgs[botMode]) {
     try { botImgs[botMode] = await loadBitmap(await getData(BOTF[botMode])); }
     catch (e) { toast('海底の色データを読み込めませんでした'); botMode = 0; $('bBot').classList.remove('on'); }
@@ -632,6 +669,7 @@ if (NATIVE) {
 async function extrasInit() {
   [wpts, photos] = [(await kv.get('wpts').catch(() => null)) || [], (await kv.get('photos').catch(() => null)) || []];
   trk.pts = await loadTrack(trk.day);
+  trkLoaded = true; const pend = trkPending; trkPending = []; pend.forEach(onFix);
   requestDraw();
   showSharedOnArrival();
 }
