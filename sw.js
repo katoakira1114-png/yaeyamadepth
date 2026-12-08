@@ -36,7 +36,8 @@ self.addEventListener('fetch', e => {
       try { const r = await fetch(req, {cache: 'no-store'}); if (r.ok) { (await caches.open(DATA)).put(req, r.clone()); return r; } } catch (err) {}
       return (await caches.match(req, {ignoreSearch: true})) || Response.error();
     }
-    const hit = await caches.match(req, {ignoreSearch: true});
+    // look only in the app's own caches (not the thousands of background-photo tiles)
+    const hit = await (await caches.open(SHELL)).match(req, {ignoreSearch: true}) || await (await caches.open(DATA)).match(req, {ignoreSearch: true});
     if (hit) {
       // app files: answer from cache, refresh in the background so the next launch gets updates
       if (!isData) e.waitUntil(fetch(req).then(async r => { if (r.ok) await (await caches.open(SHELL)).put(req, r); }).catch(() => {}));
