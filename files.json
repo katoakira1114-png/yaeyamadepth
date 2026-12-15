@@ -1,5 +1,5 @@
 {
-"build": 1797327260,
+"build": 1797329236,
 "files": {
 "app.js": "37d5ee3ac79ac4b6f0c5f20d8fa1e397da705593",
 "apple-touch-icon.png": "3af0f93b82791d4b7222f49bccd115256cfb53ee",
@@ -461,6 +461,6 @@
 "view3d.js": "cb4fd5710b46692d99af66fe2bee0cf153c953f7",
 "walk3d.js": "24f823e1062ab58c4074e61d460d11d6bb3f7238",
 "walkvr.js": "ad9936dc7edf2fdd4e923ee5e9be9e6c01f6042c",
-"wx.js": "51adbf3815279f53251fb4ce6523663abd606d17"
+"wx.js": "d8e9ebc1c0ac2bd0663e25ae5dd26c22f0d3133c"
 }
 }
