@@ -192,7 +192,7 @@ function rowsAt(rows, t) { // values at time t, interpolated between the 10-minu
 }
 function trackLines() { // the tracks on the map: [{pts, rows, kind}]
   const L = [];
-  if (showTrack) { const pts = curShown(); if (pts.length > 1) L.push({pts, rows: wxRows.day === shownDay ? wxRows.rows : null, kind: 'own', day: shownDay}); }
+  if (showTrack) { const pts = curShown(); if (pts.length > 1) L.push({pts, rows: wxRows.day === shownDays.join(',') ? wxRows.rows : null, kind: 'own', day: shownDay}); }
   if (WX.shared && WX.shared.pts.length > 1) L.push({pts: WX.shared.pts, rows: WX.shared.rows, kind: 'shared', day: WX.shared.day});
   return L;
 }
@@ -255,7 +255,7 @@ function wxDrawOverlay() { // shared track (cyan) and the tapped point on a trac
   }
   if (WX.hit && tapPt) { const [sx, sy] = g2s(...ll2g(WX.hit.lat, WX.hit.lon)); ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#1f6fd6'; ctx.beginPath(); ctx.arc(sx, sy, 7 * dpr, 0, 7); ctx.fill(); ctx.stroke(); }
 }
-addEventListener('trackchange', () => { if (showTrack) wxRowsFor(shownDay).then(() => requestDraw()); });
+addEventListener('trackchange', () => { if (showTrack) wxRowsFor(shownDays).then(() => requestDraw()); });
 
 // ---------- この日の航跡を共有（リンク・ファイル） ----------
 async function packZ(obj) { const cs = new Blob([JSON.stringify(obj)]).stream().pipeThrough(new CompressionStream('deflate-raw')), u = new Uint8Array(await new Response(cs).arrayBuffer()); let b = ''; for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
@@ -267,10 +267,10 @@ function thinTrack(pts, max) { // keep pen lifts, drop points closer than a grow
     if (o.length <= max || step > 5000) return o;
   }
 }
-async function trackPack(day) {
-  const pts = day === trk.day ? trk.pts : await loadTrack(day); if (pts.length < 2) return null;
-  let w = await kv.get('wx:' + day).catch(() => null);
-  if (!w && navigator.onLine) { toast('潮位と風を付けています…'); w = await enrichDay(day).catch(() => null); }
+async function trackPack(days) {
+  days = [].concat(days); const day = daysLabel(days);
+  const pts = await ptsForDays(days); if (pts.length < 2) return null;
+  const wr = await wxForDays(days), w = wr ? {rows: wr} : null;
   const P = thinTrack(pts, 500), t0 = Math.round(P[0][0] / 1000), la0 = Math.round(P[0][1] * 1e5), lo0 = Math.round(P[0][2] * 1e5);
   const T = [], A = [], O = []; let pt = t0, pa = la0, po = lo0;
   for (const p of P) { const t = Math.round(p[0] / 1000), a = Math.round(p[1] * 1e5), o = Math.round(p[2] * 1e5); T.push(t - pt); A.push(a - pa); O.push(o - po); pt = t; pa = a; po = o; }
@@ -290,15 +290,15 @@ async function shareTrackLink(day) {
   const z = await packZ(k), web = location.protocol === 'https:' && !NATIVE && !/^(localhost|127\.)/.test(location.hostname);
   let key = ''; try { key = localStorage.getItem('k') || ''; } catch (e) {}
   const url = (web ? location.origin + location.pathname : SHARE_BASE) + '#trk=' + z + (key ? '&k=' + key.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '');
-  const title = `${day} の航跡`, text = `${title}（潮位・風つき）\n八重山 水深マップで見られます（ブラウザで開けます）。線をタップすると、その時刻の潮位と風が出ます。`;
+  const title = `${daysLabel([].concat(day))} の航跡`, text = `${title}（潮位・風つき）\n八重山 水深マップで見られます（ブラウザで開けます）。線をタップすると、その時刻の潮位と風が出ます。`;
   if (NATIVE && NATIVE.shareText) { try { await NATIVE.shareText(title, text, url); return; } catch (e) { if (/cancel/i.test(e.message || '')) return; } }
   else if (navigator.share) { try { await navigator.share({title, text, url}); return; } catch (e) { if (e.name === 'AbortError') return; } }
   $('shtxt').value = text + '\n' + url; $('bShLine').href = 'https://line.me/R/share?text=' + encodeURIComponent(text + '\n' + url); $('sh').hidden = false;
 }
-async function shareTrackFile(day) {
-  const pts = day === trk.day ? trk.pts : await loadTrack(day); if (pts.length < 2) { toast('この日の航跡がありません'); return; }
-  let w = await kv.get('wx:' + day).catch(() => null);
-  if (!w && navigator.onLine) { toast('潮位と風を付けています…'); w = await enrichDay(day).catch(() => null); }
+async function shareTrackFile(days) {
+  days = [].concat(days); const day = daysLabel(days);
+  const pts = await ptsForDays(days); if (pts.length < 2) { toast('この日の航跡がありません'); return; }
+  const wr = await wxForDays(days), w = wr ? {rows: wr} : null;
   const name = `航跡_${day}.csv`, body = w ? csvOf(day, w.rows) : csvOf(day, pts.map(p => ({t: p[0], lat: p[1], lon: p[2]})));
   if (NATIVE && NATIVE.shareFile) { try { await NATIVE.shareFile(name, body); } catch (e) { if (!/cancel/i.test(e.message || '')) toast('共有できませんでした'); } return; }
   const file = new File([body], name, {type: 'text/csv'});
@@ -321,7 +321,17 @@ async function sharedTrackInit() {
   }
   requestDraw();
 }
-async function wxRowsFor(day) { if (wxRows.day !== day) { const w = await kv.get('wx:' + day).catch(() => null); wxRows = {day, rows: w ? w.rows : null}; } return wxRows.rows; }
+async function wxRowsFor(day) { // one day, or the days of a run shown as one track
+  const days = [].concat(day), key = days.join(',');
+  if (wxRows.day !== key) { const R = []; let any = false; for (const d of days) { const w = await kv.get('wx:' + d).catch(() => null); if (w) { any = true; R.push(...w.rows); } } wxRows = {day: key, rows: any ? R.sort((a, b) => a.t - b.t) : null}; }
+  return wxRows.rows;
+}
+async function wxForDays(days) { // rows for the days (filling in missing days when online)
+  const R = []; let any = false;
+  for (const d of days) { let w = await kv.get('wx:' + d).catch(() => null); if (!w && navigator.onLine) { toast('潮位と風を付けています…'); w = await enrichDay(d).catch(() => null); } if (w) { any = true; R.push(...w.rows); } }
+  return any ? R.sort((a, b) => a.t - b.t) : null;
+}
+const daysLabel = days => days.length > 1 ? `${days[0]}〜${days[days.length - 1]}` : days[0];
 
 // ---------- 航跡に潮位と風を付ける ----------
 const WX_VER = 2; // 2: 10日より前の観測（気象庁の過去データ）も付ける
@@ -409,7 +419,7 @@ async function enrichDay(day) {
 // ---------- 書き出し（CSV・GPX）とドライブへの自動送信 ----------
 function csvOf(day, rows) {
   const L = ['日時,緯度,経度,推定水深(m),潮位(cm),潮の向き,風向,風速(m/s),突風(m/s),波の高さ(m),観測所,観測の風向,観測の風速(m/s)'];
-  for (const r of rows) { const d = new Date(r.t); L.push([`${day} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`, r.lat, r.lon, r.depth ?? '', r.tide ?? '', r.trend ?? '', r.wd != null ? dirName(r.wd) : '', r.ws ?? '', r.wg ?? '', r.wave ?? '', r.obs ? r.obs.n : '', r.obs ? (r.obs.calm ? '静穏' : dirName(r.obs.wd)) : '', r.obs ? r.obs.ws : ''].join(',')); }
+  for (const r of rows) { const d = new Date(r.t); L.push([`${dayKey(r.t)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`, r.lat, r.lon, r.depth ?? '', r.tide ?? '', r.trend ?? '', r.wd != null ? dirName(r.wd) : '', r.ws ?? '', r.wg ?? '', r.wave ?? '', r.obs ? r.obs.n : '', r.obs ? (r.obs.calm ? '静穏' : dirName(r.obs.wd)) : '', r.obs ? r.obs.ws : ''].join(',')); }
   L.push('', '"' + OM_ATTR + '。風・波は予報モデルの値で、潮位は石垣港の推算潮位（場所による差は含まない）。水深は推定値。"');
   return '﻿' + L.join('\r\n') + '\r\n';
 }
@@ -465,7 +475,7 @@ async function wxSync(manual) {
     }
     localStorage.setItem('wxSyncAt', String(Date.now()));
     msg(`最終: ${new Date().toLocaleString('ja-JP')}（潮位・風を付けた日 ${done}、ドライブに送った日 ${sent}）` + (DRV() ? '' : '。ブラウザ版はドライブに送れないので、アプリで使ってください'));
-    if (wxRows.day) { wxRows.day = null; await wxRowsFor(shownDay); }
+    if (wxRows.day) { wxRows.day = null; await wxRowsFor(shownDays); }
   } catch (e) { msg('⚠ 途中で止まりました: ' + (e.message || e) + '（次に Wi-Fi につながったとき続きから）'); }
   finally { WX.busy = false; }
 }
@@ -477,8 +487,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) setT
 setInterval(autoSync, 30 * 60e3);
 async function wxInit() {
   sharedTrackInit();
-  const b1 = $('bTrkShare'); if (b1) b1.onclick = () => shareTrackLink(shownDay);
-  const b2 = $('bTrkCsv'); if (b2) b2.onclick = () => shareTrackFile(shownDay);
+  const b1 = $('bTrkShare'); if (b1) b1.onclick = () => shareTrackLink(shownDays);
+  const b2 = $('bTrkCsv'); if (b2) b2.onclick = () => shareTrackFile(shownDays);
   const au = $('wxauto'); if (au) { au.checked = localStorage.getItem('wxAuto') !== '0'; au.onchange = () => { localStorage.setItem('wxAuto', au.checked ? '1' : '0'); if (au.checked) autoSync(); }; }
   const bs = $('bWxSync'); if (bs) bs.onclick = () => wxSync(true);
   if (localStorage.getItem('wxon') === '1') wxToggle();
