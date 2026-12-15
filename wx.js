@@ -233,7 +233,7 @@ function wxTapExtra(pt) {
   const [lat, lon] = g2ll(pt[0], pt[1]), t = WX.on ? wTime() : Date.now();
   const w = fcAt(lat, lon, t), ti = tideInfo(t);
   if (!WX.hit && (w || ti)) s += `<br><small>${WX.on ? '表示中の時刻' : '今'}: ${[windText(w), tideText(ti)].filter(Boolean).join(' ・ ')}</small>`;
-  setTimeout(() => { const b = $('bShTrkDel'); if (b) b.onclick = () => { WX.shared = null; WX.hit = null; localStorage.removeItem('sharedTrk'); tapPt = null; $('tap').hidden = true; requestDraw(); }; }, 0);
+  setTimeout(() => { const b = $('bShTrkDel'); if (b) b.onclick = () => { WX.shared = null; WX.hit = null; localStorage.removeItem('sharedTrk'); sharedTrackRow(); tapPt = null; $('tap').hidden = true; requestDraw(); }; }, 0);
   return s;
 }
 // PC: show the same thing when the mouse is over a track
@@ -252,6 +252,7 @@ function wxDrawOverlay() { // shared track (cyan) and the tapped point on a trac
     ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#3fe0ff'; ctx.globalAlpha = .9; ctx.beginPath();
     S.pts.forEach((p, i) => { const [sx, sy] = g2s(...ll2g(p[1], p[2])); !i || trkBreak(S.pts[i - 1], p) ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy); });
     ctx.stroke(); ctx.globalAlpha = 1;
+    const [ax, ay] = g2s(...ll2g(S.pts[0][1], S.pts[0][2])); ctx.fillStyle = '#3fe0ff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.arc(ax, ay, 6 * dpr, 0, 7); ctx.fill(); ctx.stroke();
   }
   if (WX.hit && tapPt) { const [sx, sy] = g2s(...ll2g(WX.hit.lat, WX.hit.lon)); ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#1f6fd6'; ctx.beginPath(); ctx.arc(sx, sy, 7 * dpr, 0, 7); ctx.fill(); ctx.stroke(); }
 }
@@ -260,36 +261,58 @@ addEventListener('trackchange', () => { if (showTrack) wxRowsFor(shownDays).then
 // ---------- この日の航跡を共有（リンク・ファイル） ----------
 async function packZ(obj) { const cs = new Blob([JSON.stringify(obj)]).stream().pipeThrough(new CompressionStream('deflate-raw')), u = new Uint8Array(await new Response(cs).arrayBuffer()); let b = ''; for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 async function unpackZ(s) { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')), u = Uint8Array.from(b, c => c.charCodeAt(0)); return JSON.parse(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()); }
-function thinTrack(pts, max) { // keep pen lifts, drop points closer than a growing step
-  for (let step = 5; ; step *= 1.4) {
-    const o = [pts[0]];
-    for (let i = 1; i < pts.length; i++) { const p = pts[i], q = o[o.length - 1]; if (i === pts.length - 1 || trkBreak(pts[i - 1], p) || trkBreak(p, pts[i + 1] || p) || hav(q, p) >= step) o.push(p); }
-    if (o.length <= max || step > 5000) return o;
+// LINE does not turn a very long address into a link (2026-12-15: a 5000-character link was dead), so the shared
+// track is simplified (Douglas-Peucker, keeping pen lifts) until the whole link is short enough.
+function simplify(pts, tol) {
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  for (let i = 1; i < pts.length; i++) if (trkBreak(pts[i - 1], pts[i])) keep[i - 1] = keep[i] = 1;
+  const xy = pts.map(p => [p[2] * 101000, p[1] * 111000]);
+  const st = []; let a = 0; for (let i = 1; i < pts.length; i++) if (keep[i]) { st.push([a, i]); a = i; }
+  while (st.length) {
+    const [i0, i1] = st.pop(); if (i1 - i0 < 2) continue;
+    const [x0, y0] = xy[i0], [x1, y1] = xy[i1], dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy) || 1;
+    let bd = -1, bi = -1;
+    for (let i = i0 + 1; i < i1; i++) { const d = Math.abs((xy[i][0] - x0) * dy - (xy[i][1] - y0) * dx) / L; if (d > bd) { bd = d; bi = i; } }
+    if (bd > tol) { keep[bi] = 1; st.push([i0, bi], [bi, i1]); }
   }
+  return pts.filter((_, i) => keep[i]);
 }
-async function trackPack(days) {
+async function trackPack(days, tol = 3, rowStep = 1) {
   days = [].concat(days); const day = daysLabel(days);
-  const pts = await ptsForDays(days); if (pts.length < 2) return null;
-  const wr = await wxForDays(days), w = wr ? {rows: wr} : null;
-  const P = thinTrack(pts, 500), t0 = Math.round(P[0][0] / 1000), la0 = Math.round(P[0][1] * 1e5), lo0 = Math.round(P[0][2] * 1e5);
+  const pts = trackPack.pts && trackPack.key === day ? trackPack.pts : await ptsForDays(days); if (pts.length < 2) return null;
+  if (!(trackPack.key === day && trackPack.rows !== undefined)) { trackPack.rows = await wxForDays(days); }
+  trackPack.key = day; trackPack.pts = pts;
+  const wr = trackPack.rows;
+  const P = simplify(pts, tol), t0 = Math.round(P[0][0] / 1000), la0 = Math.round(P[0][1] * 1e5), lo0 = Math.round(P[0][2] * 1e5);
   const T = [], A = [], O = []; let pt = t0, pa = la0, po = lo0;
   for (const p of P) { const t = Math.round(p[0] / 1000), a = Math.round(p[1] * 1e5), o = Math.round(p[2] * 1e5); T.push(t - pt); A.push(a - pa); O.push(o - po); pt = t; pa = a; po = o; }
   const ST = AMEDAS.map(a => a[1]);
-  const R = w ? w.rows.map(r => [Math.round((r.t / 1000 - t0) / 60), r.tide ?? null, r.ws != null ? Math.round(r.ws * 10) : null, r.wd ?? null, r.wg ?? null, r.obs ? ST.indexOf(r.obs.n) : null, r.obs ? Math.round(r.obs.ws * 10) : null, r.obs ? (r.obs.calm ? -1 : r.obs.wd) : null, r.wave != null ? Math.round(r.wave * 10) : null, Math.round(r.lat * 1e5) - la0, Math.round(r.lon * 1e5) - lo0]) : [];
-  return {v: 1, d: day, t0, a0: la0, o0: lo0, T, A, O, R};
+  const R = wr ? wr.filter((r, i) => i % rowStep === 0 || i === wr.length - 1).map(r => [Math.round((r.t / 1000 - t0) / 60), r.tide ?? null, r.ws != null ? Math.round(r.ws * 10) : null, r.wd != null ? Math.round(r.wd / 5) : null, r.wg ?? null, r.obs ? ST.indexOf(r.obs.n) : null, r.obs ? Math.round(r.obs.ws * 10) : null, r.obs ? (r.obs.calm ? -1 : Math.round(r.obs.wd / 5)) : null, r.wave != null ? Math.round(r.wave * 10) : null]) : [];
+  // rows column by column, each as differences (they change slowly, so they compress to almost nothing)
+  const C = R.length ? R[0].map((_, c) => { let p = 0; return R.map(r => { const v = r[c]; if (v == null) return null; const d = v - p; p = v; return d; }); }) : [];
+  return {v: 3, d: day, t0, a0: la0, o0: lo0, T, A, O, C};
 }
 function trackUnpack(k) {
   const ST = AMEDAS.map(a => a[1]), pts = []; let t = k.t0, a = k.a0, o = k.o0;
   for (let i = 0; i < k.T.length; i++) { t += k.T[i]; a += k.A[i]; o += k.O[i]; pts.push([t * 1000, a / 1e5, o / 1e5, 10]); }
-  const rows = (k.R || []).map((r, i, R) => ({t: (k.t0 + r[0] * 60) * 1000, tide: r[1], ws: r[2] != null ? r[2] / 10 : null, wd: r[3], wg: r[4], obs: r[5] != null && r[5] >= 0 ? {n: ST[r[5]], ws: r[6] / 10, wd: r[7] < 0 ? 0 : r[7], calm: r[7] < 0} : null, wave: r[8] != null ? r[8] / 10 : null, lat: (k.a0 + r[9]) / 1e5, lon: (k.o0 + r[10]) / 1e5}));
+  if (k.v >= 3 && k.C && k.C.length) { // columns of differences back to rows
+    const n = k.C[0].length, acc = k.C.map(() => 0); k.R = [];
+    for (let i = 0; i < n; i++) k.R.push(k.C.map((col, c) => col[i] == null ? null : (acc[c] += col[i])));
+  }
+  const rows = (k.R || []).map((r, i, R) => ({t: (k.t0 + r[0] * 60) * 1000, tide: r[1], ws: r[2] != null ? r[2] / 10 : null, wd: r[3] != null && k.v >= 2 ? r[3] * 5 : r[3], wg: r[4], obs: r[5] != null && r[5] >= 0 ? {n: ST[r[5]], ws: r[6] / 10, wd: r[7] < 0 ? 0 : k.v >= 2 ? r[7] * 5 : r[7], calm: r[7] < 0} : null, wave: r[8] != null ? r[8] / 10 : null, lat: r.length > 9 ? (k.a0 + r[9]) / 1e5 : null, lon: r.length > 9 ? (k.o0 + r[10]) / 1e5 : null}));
   rows.forEach((r, i) => { const n = rows[i + 1] || r, p = rows[i - 1] || r; r.trend = r.tide == null ? '' : (n.tide - p.tide > .3 ? '上げ' : n.tide - p.tide < -.3 ? '下げ' : '止まり'); });
   return {day: k.d, pts, rows};
 }
 async function shareTrackLink(day) {
-  const k = await trackPack(day); if (!k) { toast('この日の航跡がありません'); return; }
-  const z = await packZ(k), web = location.protocol === 'https:' && !NATIVE && !/^(localhost|127\.)/.test(location.hostname);
   let key = ''; try { key = localStorage.getItem('k') || ''; } catch (e) {}
-  const url = (web ? location.origin + location.pathname : SHARE_BASE) + '#trk=' + z + (key ? '&k=' + key.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '');
+  const web = location.protocol === 'https:' && !NATIVE && !/^(localhost|127\.)/.test(location.hostname);
+  const base = (web ? location.origin + location.pathname : SHARE_BASE) + '#trk=', ks = key ? '&k=' + key.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '';
+  trackPack.key = null; let url = null;
+  for (const [tol, rs] of [[3, 1], [5, 1], [5, 2], [8, 2], [8, 3], [12, 3], [15, 3], [20, 6], [30, 6], [50, 12], [100, 12], [250, 24], [600, 48]]) {
+    const k = await trackPack(day, tol, rs); if (!k) { toast('この日の航跡がありません'); return; }
+    url = base + await packZ(k) + ks;
+    if (url.length <= 1000) break; // LINE makes a link only of a short enough address
+  }
   const title = `${daysLabel([].concat(day))} の航跡`, text = `${title}（潮位・風つき）\n八重山 水深マップで見られます（ブラウザで開けます）。線をタップすると、その時刻の潮位と風が出ます。`;
   if (NATIVE && NATIVE.shareText) { try { await NATIVE.shareText(title, text, url); return; } catch (e) { if (/cancel/i.test(e.message || '')) return; } }
   else if (navigator.share) { try { await navigator.share({title, text, url}); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -309,17 +332,32 @@ async function shareTrackFile(days) {
 const TRK_HASH = (location.hash.match(/[#&]trk=([A-Za-z0-9_-]+)/) || [])[1] || null;
 async function sharedTrackInit() {
   try {
-    if (TRK_HASH) { WX.shared = trackUnpack(await unpackZ(TRK_HASH)); localStorage.setItem('sharedTrk', TRK_HASH); history.replaceState(null, '', location.pathname + location.search); }
-    else { const z = localStorage.getItem('sharedTrk'); if (z) WX.shared = trackUnpack(await unpackZ(z)); }
-  } catch (e) { WX.shared = null; }
-  if (TRK_HASH && WX.shared) {
-    setFollow(false);
-    const g = WX.shared.pts.map(p => ll2g(p[1], p[2])), xs = g.map(p => p[0]), ys = g.map(p => p[1]);
-    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    view.cx = (x0 + x1) / 2; view.cy = (y0 + y1) / 2; view.s = Math.min(VW / (x1 - x0 + 300), VH / (y1 - y0 + 300), 0.5 * dpr);
-    toast(`共有された航跡（${WX.shared.day}）を水色の線で表示しています。線をタップすると潮位と風が出ます`);
-  }
+    if (TRK_HASH) { // keep it and remember to show it: the page may reload once right away (app update), losing the address
+      WX.shared = trackUnpack(await unpackZ(TRK_HASH));
+      localStorage.setItem('sharedTrk', TRK_HASH); localStorage.setItem('sharedTrkGo', '1');
+      history.replaceState(null, '', location.pathname + location.search);
+    } else { const z = localStorage.getItem('sharedTrk'); if (z) WX.shared = trackUnpack(await unpackZ(z)); }
+  } catch (e) { WX.shared = null; if (TRK_HASH) toast('共有された航跡を読み込めませんでした。リンクが途中で切れていないか確かめてください'); }
+  if (WX.shared && localStorage.getItem('sharedTrkGo') === '1') { localStorage.removeItem('sharedTrkGo'); goSharedTrack(true); }
+  sharedTrackRow();
   requestDraw();
+}
+// start the map at the shared track (its start and the area around it), not at where the receiver is
+function goSharedTrack(arrive) {
+  const S = WX.shared; if (!S || !S.pts.length) return;
+  setFollow(false);
+  const p0 = S.pts[0], near = S.pts.filter(p => hav(p0, p) < 2000), g = near.map(p => ll2g(p[1], p[2])), xs = g.map(p => p[0]), ys = g.map(p => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  view.cx = (x0 + x1) / 2; view.cy = (y0 + y1) / 2; view.s = Math.max(0.03 * dpr, Math.min(VW / (x1 - x0 + 200), VH / (y1 - y0 + 300), 0.6 * dpr));
+  requestDraw();
+  toast(arrive ? `共有された航跡（${S.day}）を水色の線で表示しています。●が出発点です。線をタップすると潮位と風が出ます` : `共有された航跡（${S.day}）`);
+}
+function sharedTrackRow() { // in the track sheet: go back to the shared track later
+  let el = $('shTrkRow');
+  if (!el) { const host = $('trkstat'); if (!host) return; el = document.createElement('p'); el.id = 'shTrkRow'; host.after(el); }
+  if (!WX.shared) { el.hidden = true; return; }
+  el.hidden = false; el.innerHTML = `<button id="bShTrkGo" style="padding:5px 12px">共有された航跡（${esc(WX.shared.day)}）を見る</button>`;
+  $('bShTrkGo').onclick = () => { $('trk').hidden = true; goSharedTrack(false); };
 }
 async function wxRowsFor(day) { // one day, or the days of a run shown as one track
   const days = [].concat(day), key = days.join(',');
