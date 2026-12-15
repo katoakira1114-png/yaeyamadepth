@@ -455,7 +455,7 @@ async function showTap() {
   const r = await depthAt(tapPt[0], tapPt[1]), ds = describe(r), [lat, lon] = g2ll(tapPt[0], tapPt[1]);
   let dist = '';
   if (here) { const m = Math.hypot(here.gx - tapPt[0], here.gy - tapPt[1]); dist = ` ・ 現在地から ${m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m'}`; }
-  $('tap').innerHTML = `<b>タップした地点:</b> ${ds.big}${ds.unit ? ' ' + ds.unit : ''}${r && r.d >= 0 ? `（${r.res}m格子）` : ''}<br>${fmtDM(lat, '北緯', '南緯')} ${fmtDM(lon, '東経', '西経')}${dist}<span class="x" id="tapx">✕</span>${typeof tapExtra === 'function' ? tapExtra(tapPt) : ''}`;
+  $('tap').innerHTML = `<b>タップした地点:</b> ${ds.big}${ds.unit ? ' ' + ds.unit : ''}${r && r.d >= 0 ? `（${r.res}m格子）` : ''}<br>${fmtDM(lat, '北緯', '南緯')} ${fmtDM(lon, '東経', '西経')}${dist}<span class="x" id="tapx">✕</span>${typeof tapExtra === 'function' ? tapExtra(tapPt) : ''}${typeof wxTapExtra === 'function' ? wxTapExtra(tapPt) : ''}`;
   $('tap').hidden = false;
   $('tap').style.top = $('top').getBoundingClientRect().bottom + 8 + 'px';
   if (typeof tapWire === 'function') tapWire();
