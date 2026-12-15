@@ -92,6 +92,15 @@ function dropExcursions(o) {
         if (far > Math.max(120, 3 * back) + (o[kf][3] || 20) && (v > lim || vb > lim)) { for (let k = i + 1; k < j; k++) drop.add(k); i = j - 1; }
         break;
       }
+      if (drop.has(i + 1)) continue;
+      // a sparse trip out to a far place and straight back (a few lone fixes, no track in between): nothing shows it was real
+      for (let j = i + 2; j < o.length && j - i <= 8 && o[j][0] - a[0] <= 3 * 3600e3; j++) {
+        const back = hav(a, o[j]); if (back > Math.max(200, 40 + (a[3] || 20) + (o[j][3] || 20))) continue;
+        let far = 0, minLeg = Infinity; for (let k = i + 1; k <= j; k++) { far = Math.max(far, hav(a, o[k])); if (k < j) minLeg = Math.min(minLeg, hav(o[k - 1], o[k])); }
+        minLeg = Math.min(minLeg, hav(o[j - 1], o[j]));
+        if (far > 800 && minLeg > 250) { for (let k = i + 1; k < j; k++) drop.add(k); i = j - 1; }
+        break;
+      }
     }
     if (!drop.size) break;
     o = o.filter((_, k) => !drop.has(k));
@@ -341,8 +350,16 @@ function drawOverlays() {
       const i0 = Math.floor(b * (n - 1) / bins), i1 = Math.floor((b + 1) * (n - 1) / bins);
       if (i1 <= i0) continue;
       ctx.strokeStyle = TRK_COL[b]; ctx.beginPath();
-      for (let i = i0; i <= i1; i++) { const [gx, gy] = ll2g(pts[i][1], pts[i][2]), [sx, sy] = g2s(gx, gy); i === i0 || trkBreak(pts[i - 1], pts[i]) ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy); }
+      const sparse = [];
+      for (let i = i0; i <= i1; i++) { const [gx, gy] = ll2g(pts[i][1], pts[i][2]), [sx, sy] = g2s(gx, gy);
+        if (i === i0 || trkBreak(pts[i - 1], pts[i])) ctx.moveTo(sx, sy);
+        else if (hav(pts[i - 1], pts[i]) > 300) { sparse.push(i); ctx.moveTo(sx, sy); } else ctx.lineTo(sx, sy); }
       ctx.stroke();
+      if (sparse.length) { // no fixes in between (app asleep etc.): a thin dashed line, the real way is unknown
+        ctx.save(); ctx.setLineDash([6 * dpr, 6 * dpr]); ctx.lineWidth = 1.5 * dpr; ctx.globalAlpha = .6; ctx.beginPath();
+        for (const i of sparse) { const a = g2s(...ll2g(pts[i - 1][1], pts[i - 1][2])), b = g2s(...ll2g(pts[i][1], pts[i][2])); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
+        ctx.stroke(); ctx.restore();
+      }
     }
     ctx.globalAlpha = 1;
     const [sx, sy] = g2s(...ll2g(pts[0][1], pts[0][2]));
