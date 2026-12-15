@@ -31,29 +31,57 @@ let trk = {day: dayKey(Date.now()), pts: []}, trkDirty = false, shownDay = dayKe
 // GPS fixes sometimes arrive late or stale (a background batch delivered after the app wakes, or an old cached fix
 // repeated between fresh ones). Drawn in arrival order they make long spokes back to an old place, so a track is kept
 // in time order and lone far-off points (out and straight back at an impossible speed) are dropped.
-const gdist = (p, q) => { const [a, b] = ll2g(p[1], p[2]), [c, d] = ll2g(q[1], q[2]); return Math.hypot(a - c, b - d); };
+// 2026-12-15: v1 (single out-and-back spikes only) missed bursts of several stale fixes and repeats of an old cached fix,
+// so v2 keeps a chain of believable points: a point is taken only if it can be reached from the last kept one at a
+// plausible speed; a jump is believed only when several distinct fixes in a row agree with the new place.
+const hav = (p, q) => { const R = 6371e3, r = Math.PI / 180, a = Math.sin((q[1] - p[1]) * r / 2) ** 2 + Math.cos(p[1] * r) * Math.cos(q[1] * r) * Math.sin((q[2] - p[2]) * r / 2) ** 2; return 2 * R * Math.asin(Math.min(1, Math.sqrt(a))); };
+const gdist = hav;
 function isSpike(a, s, b) { // s jumps away from a and comes straight back to b
   const d1 = gdist(a, s), d2 = gdist(s, b), d0 = gdist(a, b), v1 = d1 / Math.max(1, (s[0] - a[0]) / 1000), v2 = d2 / Math.max(1, (b[0] - s[0]) / 1000);
   return d1 > 80 && d2 > 80 && d0 < 0.5 * Math.min(d1, d2) && (v1 > 25 || v2 > 25);
 }
-function cleanTrack(pts) {
-  let o = pts.filter(p => p && isFinite(p[0]) && isFinite(p[1]) && isFinite(p[2])).sort((a, b) => a[0] - b[0]);
-  o = o.filter((p, i) => !i || p[0] !== o[i - 1][0]);
-  for (let pass = 0; pass < 4; pass++) {
-    const keep = [o[0]];
-    for (let i = 1; i < o.length - 1; i++) if (!isSpike(keep[keep.length - 1], o[i], o[i + 1])) keep.push(o[i]);
-    if (o.length > 1) keep.push(o[o.length - 1]);
-    if (keep.length === o.length) break;
-    o = keep;
-  }
-  if (o.length > 2) { const n = o.length, a = o[n - 3], b = o[n - 2], c = o[n - 1]; // a lone far point at the very end
-    if (gdist(b, c) > 500 && gdist(b, c) / Math.max(1, (c[0] - b[0]) / 1000) > 70 && gdist(a, b) < 200) o.pop(); }
-  return o.filter(Boolean);
+function reachable(a, b) { // could you get from fix a to fix b? (walk, car, boat; a plane only over long gaps)
+  const d = hav(a, b), dt = Math.max(1, (b[0] - a[0]) / 1000), slack = 60 + (a[3] || 20) + (b[3] || 20);
+  if (d <= slack) return true;
+  return (d - slack) / dt <= (dt > 1800 ? 280 : 45);
 }
+function cleanTrack(pts) {
+  let o = pts.filter(p => p && isFinite(p[0]) && isFinite(p[1]) && isFinite(p[2]) && Math.abs(p[1]) <= 90 && Math.abs(p[2]) <= 180).sort((a, b) => a[0] - b[0]);
+  o = o.filter((p, i) => !i || p[0] !== o[i - 1][0]);
+  if (o.length < 3) return o;
+  // an old cached fix delivered again: exactly the same coordinates as an earlier, non-neighbouring fix far from here
+  const seen = new Map(), o2 = [];
+  for (const p of o) {
+    const k = p[1].toFixed(6) + ',' + p[2].toFixed(6), q = seen.get(k), last = o2[o2.length - 1];
+    if (q && last && q !== last && hav(last, p) > 150) continue;
+    seen.set(k, p); o2.push(p);
+  }
+  o = o2;
+  // start from a fix that the next few fixes agree with
+  let s = 0;
+  for (; s < Math.min(o.length - 3, 40); s++) if (reachable(o[s], o[s + 1]) && reachable(o[s + 1], o[s + 2]) && reachable(o[s], o[s + 2])) break;
+  if (s >= Math.min(o.length - 3, 40)) s = 0;
+  const keep = [o[s]]; let pend = [];
+  const distinct = a => new Set(a.map(p => p[1].toFixed(5) + ',' + p[2].toFixed(5))).size;
+  for (let i = s + 1; i < o.length; i++) {
+    const p = o[i];
+    if (reachable(keep[keep.length - 1], p)) { keep.push(p); pend = []; continue; }
+    if (pend.length && !reachable(pend[pend.length - 1], p)) pend = [];
+    pend.push(p);
+    // believe the jump once 5 distinct fixes over 2 minutes or more agree with the new place
+    if (pend.length >= 5 && distinct(pend) >= 4 && pend[pend.length - 1][0] - pend[0][0] >= 120e3) { keep.push(...pend); pend = []; }
+  }
+  return keep;
+}
+// where to lift the pen when drawing: a long silent gap with a big move (recording paused, a flight)
+const trkBreak = (a, b) => (b[0] - a[0] > 10 * 60e3 && hav(a, b) > 2000) || !reachable(a, b);
 async function loadTrack(day) {
-  const raw = (await kv.get('trk:' + day).catch(() => null)) || [], pts = cleanTrack(raw);
-  if (pts.length !== raw.length || pts.some((p, i) => p !== raw[i])) { // keep the original once, then store the cleaned track
-    if (!(await kv.get('trkraw:' + day).catch(() => null))) await kv.set('trkraw:' + day, raw).catch(() => {});
+  const cur = (await kv.get('trk:' + day).catch(() => null)) || [], orig = await kv.get('trkraw:' + day).catch(() => null);
+  // clean from the original fixes (kept since 12/8) plus anything recorded after them
+  const raw = orig && orig.length ? [...orig, ...cur.filter(p => p[0] > orig[orig.length - 1][0])] : cur;
+  const pts = cleanTrack(raw);
+  if (pts.length !== cur.length || pts.some((p, i) => p !== cur[i] && (p[0] !== cur[i][0]))) {
+    if (!orig) await kv.set('trkraw:' + day, raw).catch(() => {});
     await kv.set('trk:' + day, pts).catch(() => {});
   }
   return pts;
@@ -79,6 +107,13 @@ function onFix(p) {
     if (m < 1) return;
   }
   const q = [t, +lat.toFixed(6), +lon.toFixed(6), Math.round(acc)];
+  if (last && t > last[0] && !reachable(last, q)) { // a far jump: hold it until several fixes agree with the new place
+    const P = onFix.pend || (onFix.pend = []);
+    if (P.length && !reachable(P[P.length - 1], q)) P.length = 0;
+    P.push(q);
+    if (!(P.length >= 5 && new Set(P.map(x => x[1].toFixed(5) + ',' + x[2].toFixed(5))).size >= 4 && P[P.length - 1][0] - P[0][0] >= 120e3)) return;
+    trk.pts.push(...P.slice(0, -1)); P.length = 0;
+  } else if (onFix.pend) onFix.pend.length = 0;
   if (last && t < last[0]) { trk.pts.push(q); trk.pts.sort((a, b) => a[0] - b[0]); } else trk.pts.push(q); // late delivery: keep time order
   const n = trk.pts.length; // the point before this one went far away and came straight back: drop it
   if (n >= 3 && isSpike(trk.pts[n - 3], trk.pts[n - 2], trk.pts[n - 1])) trk.pts.splice(n - 2, 1);
@@ -89,7 +124,7 @@ function onFix(p) {
 }
 function trackStats(pts) {
   let m = 0;
-  for (let i = 1; i < pts.length; i++) { const [a, b] = ll2g(pts[i - 1][1], pts[i - 1][2]), [c, d] = ll2g(pts[i][1], pts[i][2]); m += Math.hypot(a - c, b - d); }
+  for (let i = 1; i < pts.length; i++) if (!trkBreak(pts[i - 1], pts[i])) m += hav(pts[i - 1], pts[i]);
   return {m, t0: pts.length ? pts[0][0] : 0, t1: pts.length ? pts[pts.length - 1][0] : 0};
 }
 // position at time t from the track of that day (interpolated, within 10 minutes of a fix)
@@ -281,13 +316,14 @@ function drawOverlays() {
       const i0 = Math.floor(b * (n - 1) / bins), i1 = Math.floor((b + 1) * (n - 1) / bins);
       if (i1 <= i0) continue;
       ctx.strokeStyle = TRK_COL[b]; ctx.beginPath();
-      for (let i = i0; i <= i1; i++) { const [gx, gy] = ll2g(pts[i][1], pts[i][2]), [sx, sy] = g2s(gx, gy); i === i0 ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy); }
+      for (let i = i0; i <= i1; i++) { const [gx, gy] = ll2g(pts[i][1], pts[i][2]), [sx, sy] = g2s(gx, gy); i === i0 || trkBreak(pts[i - 1], pts[i]) ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy); }
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
     const [sx, sy] = g2s(...ll2g(pts[0][1], pts[0][2]));
     ctx.fillStyle = '#ffe066'; ctx.strokeStyle = '#333'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(sx, sy, 5 * dpr, 0, 7); ctx.fill(); ctx.stroke();
   }
+  if (typeof wxDrawOverlay === 'function') wxDrawOverlay();
   const label = view.s * META.st >= 1.5;
   ctx.font = `600 ${12 * dpr}px sans-serif`; ctx.textBaseline = 'middle';
   for (const w of wpts) {
@@ -316,6 +352,7 @@ function tapHit(sx, sy) {
   for (const p of photos) { const [x, y] = g2s(...ll2g(p.lat, p.lon)), d = Math.hypot(x - sx, y - sy); if (d < bd) { bd = d; best = p; } }
   if (best) { openPhoto(best.id); return true; }
   for (const w of [...wpts, ...shared]) { const [x, y] = g2s(...ll2g(w.lat, w.lon)), d = Math.hypot(x - sx, y - (sy + 14 * dpr)); if (d < lim) { tapPt = ll2g(w.lat, w.lon); requestDraw(); showTap(); return true; } }
+  if (typeof wxTrackHit === 'function' && wxTrackHit(sx, sy)) return true;
   return false;
 }
 function wpAt(pt) { return wpts.find(w => { const [gx, gy] = ll2g(w.lat, w.lon); return Math.hypot(gx - pt[0], gy - pt[1]) < 1; }); }
@@ -448,7 +485,7 @@ $('bTrkGpx').onclick = () => exportGPX('航跡_' + shownDay, curShown(), [], pho
 $('bTrkDel').onclick = async () => {
   if (!confirm(`${shownDay} の航跡を消しますか？（写真と地点は残ります）`)) return;
   if (shownDay === trk.day) { trk.pts = []; trkDirty = false; }
-  await kv.del('trk:' + shownDay); openTrack(shownDay);
+  await kv.del('trk:' + shownDay); await kv.del('trkraw:' + shownDay).catch(() => {}); openTrack(shownDay);
 };
 $('bTrkClose').onclick = () => { $('trk').hidden = true; };
 $('bImp').onclick = () => $('imp').click();

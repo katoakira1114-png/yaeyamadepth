@@ -1,5 +1,5 @@
 {
-"build": 1797323931,
+"build": 1797325179,
 "files": {
 "app.js": "37d5ee3ac79ac4b6f0c5f20d8fa1e397da705593",
 "apple-touch-icon.png": "3af0f93b82791d4b7222f49bccd115256cfb53ee",
@@ -447,11 +447,11 @@
 "data/v3/tex.jpg.enc": "321ad49f2f8d2d5581a3a7a94d2584e10291770c",
 "data/v3/trees.webp.enc": "ab7a04a76eb5370e91b2e5877e0d84b168671783",
 "data/v3/wetland.webp.enc": "6e59855dd455dd1e85a6e74903fc584320dc3399",
-"extras.js": "6db8c40a7a9b91734fb8a5dfb3d79879fcc7a005",
+"extras.js": "66fb65d9021482037cdf59ad689d6b8d7a4b78ba",
 "fishmap.js": "512553bde0179bc53540c69eb5693a7010f1cae9",
 "icon-192.png": "7f4cb0c9c3c924387fa2db3f04b3d0611a5925c9",
 "icon-512.png": "0859138fc55fad135e6be478c2ae53dc13b825b8",
-"index.html": "7eba8c4df41f8fa9f81b3358547da082a8c2223a",
+"index.html": "b7aa2f8a92777f30ce92ca1c966336d7c17dbcf8",
 "layers3d.js": "59ed5ac22cd2fe425f15b4f085789e4cda1acd2a",
 "lib/OrbitControls.js": "8d70e388a0dd5a676de948878a816c41e8e20166",
 "lib/three-LICENSE.txt": "e64e644435ab71c7a646b90d47843001ed4eecc3",
@@ -461,6 +461,6 @@
 "view3d.js": "cb4fd5710b46692d99af66fe2bee0cf153c953f7",
 "walk3d.js": "24f823e1062ab58c4074e61d460d11d6bb3f7238",
 "walkvr.js": "ad9936dc7edf2fdd4e923ee5e9be9e6c01f6042c",
-"wx.js": "d5608d98c222df6581b3b9df0a11b3219624ab5d"
+"wx.js": "c1e7fd01a2bf7cb6bbd1ecd9b2962271e8787d0d"
 }
 }
