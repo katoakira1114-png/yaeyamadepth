@@ -71,7 +71,32 @@ function cleanTrack(pts) {
     // believe the jump once 5 distinct fixes over 2 minutes or more agree with the new place
     if (pend.length >= 5 && distinct(pend) >= 4 && pend[pend.length - 1][0] - pend[0][0] >= 120e3) { keep.push(...pend); pend = []; }
   }
-  return keep;
+  return dropExcursions(keep);
+}
+// 2026-12-15 v3: an excursion = one or a few fixes that leave the place you are and come back to it within 10 minutes,
+// faster than you were moving around then (zig-zags between two spots, a short burst of far-off fixes).
+// A real detour at your own pace (walking out to the water and back) is kept.
+function dropExcursions(o) {
+  for (let pass = 0; pass < 3; pass++) {
+    const sp = []; for (let i = 1; i < o.length; i++) sp.push(hav(o[i - 1], o[i]) / Math.max(1, (o[i][0] - o[i - 1][0]) / 1000));
+    const localV = i => { const w = sp.slice(Math.max(0, i - 15), i + 15).sort((a, b) => a - b); return w.length ? w[w.length >> 2] : 1; }; // lower quartile: robust to the jumps themselves
+    const drop = new Set();
+    for (let i = 0; i < o.length - 2; i++) {
+      if (drop.has(i)) continue;
+      const a = o[i];
+      for (let j = i + 2; j < o.length && j - i <= 25 && o[j][0] - a[0] <= 10 * 60e3; j++) {
+        const back = hav(a, o[j]), tol = 25 + (a[3] || 20) + (o[j][3] || 20);
+        if (back > tol) continue;
+        let far = 0, kf = i + 1; for (let k = i + 1; k < j; k++) { const d = hav(a, o[k]); if (d > far) { far = d; kf = k; } }
+        const v = far / Math.max(1, (o[kf][0] - a[0]) / 1000), vb = hav(o[kf], o[j]) / Math.max(1, (o[j][0] - o[kf][0]) / 1000), lim = Math.max(5, 3 * localV(i));
+        if (far > Math.max(120, 3 * back) + (o[kf][3] || 20) && (v > lim || vb > lim)) { for (let k = i + 1; k < j; k++) drop.add(k); i = j - 1; }
+        break;
+      }
+    }
+    if (!drop.size) break;
+    o = o.filter((_, k) => !drop.has(k));
+  }
+  return o;
 }
 // where to lift the pen when drawing: a long silent gap with a big move (recording paused, a flight)
 const trkBreak = (a, b) => (b[0] - a[0] > 10 * 60e3 && hav(a, b) > 2000) || !reachable(a, b);
