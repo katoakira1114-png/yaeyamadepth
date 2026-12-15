@@ -8,7 +8,7 @@
 // app.js / extras.js のグローバル（META, view, g2s, s2g, ll2g, g2ll, dpr, VW, VH, kv, trk, loadTrack, cleanTrack,
 // dayKey, hm, pad2, esc, toast, depthAt, NATIVE, here）を使う。
 
-const WX = {on: false, fc: null, hour: 0, tide: {}, busy: false};
+const WX = {on: false, fc: null, fcNow: null, mode: 'now', ctx: null, hour: 0, tide: {}, busy: false}; // fc = the field on show: fcNow (forecast) or a past one (mode 'then')
 const OM_ATTR = '風の予報: Open-Meteo（気象庁MSM/GSM, CC BY 4.0）／潮位: 気象庁 推算潮位（石垣）／観測: 気象庁アメダス';
 const DIRS16 = ['北', '北北東', '北東', '東北東', '東', '東南東', '南東', '南南東', '南', '南南西', '南西', '西南西', '西', '西北西', '北西', '北北西'];
 const dirName = deg => DIRS16[Math.round(((deg % 360) + 360) % 360 / 22.5) % 16];
@@ -65,9 +65,10 @@ function wxBounds() { // lat/lon box of the app grid
 }
 const FC_NX = 10, FC_NY = 8;
 async function fcLoad(force) {
-  if (!WX.fc) try { WX.fc = JSON.parse(localStorage.getItem('wxfc') || 'null'); } catch (e) {}
-  const fresh = WX.fc && Date.now() - WX.fc.made < 3 * 3600e3;
-  if ((fresh && !force) || !navigator.onLine) return WX.fc;
+  if (!WX.fcNow) try { WX.fcNow = JSON.parse(localStorage.getItem('wxfc') || 'null'); } catch (e) {}
+  if (WX.mode === 'now') WX.fc = WX.fcNow;
+  const fresh = WX.fcNow && Date.now() - WX.fcNow.made < 3 * 3600e3;
+  if ((fresh && !force) || !navigator.onLine) return WX.fcNow;
   const b = wxBounds(), lats = [], lons = [];
   for (let j = 0; j < FC_NY; j++) for (let i = 0; i < FC_NX; i++) { lats.push((b.la1 - (b.la1 - b.la0) * j / (FC_NY - 1)).toFixed(3)); lons.push((b.lo0 + (b.lo1 - b.lo0) * i / (FC_NX - 1)).toFixed(3)); }
   try {
@@ -76,10 +77,49 @@ async function fcLoad(force) {
     const a = await r.json(), t0 = a[0].hourly.time[0] * 1000, n = a[0].hourly.time.length;
     const U = [], V = [], G = [];
     for (let k = 0; k < n; k++) { const u1 = [], v1 = [], g1 = []; for (const p of a) { const s = p.hourly.wind_speed_10m[k] ?? 0, d = (p.hourly.wind_direction_10m[k] ?? 0) * Math.PI / 180; u1.push(+(-s * Math.sin(d)).toFixed(2)); v1.push(+(-s * Math.cos(d)).toFixed(2)); g1.push(p.hourly.wind_gusts_10m[k] ?? null); } U.push(u1); V.push(v1); G.push(g1); }
-    WX.fc = {made: Date.now(), t0, n, b, U, V, G};
-    localStorage.setItem('wxfc', JSON.stringify(WX.fc));
-  } catch (e) { if (!WX.fc) throw e; }
-  return WX.fc;
+    WX.fcNow = {made: Date.now(), t0, n, b, U, V, G};
+    if (WX.mode === 'now') WX.fc = WX.fcNow;
+    localStorage.setItem('wxfc', JSON.stringify(WX.fcNow));
+  } catch (e) { if (!WX.fcNow) throw e; }
+  return WX.fcNow;
+}
+// the wind of a past day over the same grid (for the day of a track: "当時の風"). Past values do not change, so kept for good.
+async function fcLoadPast(t0, t1) {
+  const d0 = new Date(t0).toISOString().slice(0, 10), d1 = new Date(t1).toISOString().slice(0, 10), key = 'wxpast:' + d0 + '~' + d1;
+  const c = await kv.get(key).catch(() => null); if (c) return c;
+  if (!navigator.onLine) return null;
+  const b = wxBounds(), lats = [], lons = [];
+  for (let j = 0; j < FC_NY; j++) for (let i = 0; i < FC_NX; i++) { lats.push((b.la1 - (b.la1 - b.la0) * j / (FC_NY - 1)).toFixed(3)); lons.push((b.lo0 + (b.lo1 - b.lo0) * i / (FC_NX - 1)).toFixed(3)); }
+  const base = Date.now() - t0 > 80 * 86400e3 ? 'https://historical-forecast-api.open-meteo.com/v1/forecast' : 'https://api.open-meteo.com/v1/forecast';
+  const r = await fetch(`${base}?latitude=${lats}&longitude=${lons}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&models=jma_seamless&start_date=${d0}&end_date=${d1}&wind_speed_unit=ms&timezone=GMT&timeformat=unixtime`);
+  if (!r.ok) throw new Error(r.status);
+  const a = await r.json(), tt = a[0].hourly.time, n = tt.length, U = [], V = [], G = [];
+  for (let k = 0; k < n; k++) { const u1 = [], v1 = [], g1 = []; for (const p of a) { const sp = p.hourly.wind_speed_10m[k] ?? 0, d = (p.hourly.wind_direction_10m[k] ?? 0) * Math.PI / 180; u1.push(+(-sp * Math.sin(d)).toFixed(2)); v1.push(+(-sp * Math.cos(d)).toFixed(2)); g1.push(p.hourly.wind_gusts_10m[k] ?? null); } U.push(u1); V.push(v1); G.push(g1); }
+  const F = {made: Date.now(), t0: tt[0] * 1000, n, b, U, V, G, past: true};
+  if (Date.now() - t1 > 86400e3) kv.set(key, F).catch(() => {});
+  return F;
+}
+// which day "当時" means: the shared track that was opened, or your own past track on show
+function wxSetCtx(kind, label, pts) { if (pts && pts.length > 1) { WX.ctx = {kind, label, pts, t0: pts[0][0], t1: pts[pts.length - 1][0]}; wxModeUI(); } }
+function wxModeUI() {
+  const m = $('wxmode'); if (!m) return;
+  const o = m.querySelector('option[value=then]'); o.disabled = !WX.ctx; o.textContent = WX.ctx ? `当時（${WX.ctx.label}）` : '当時（航跡を開くと選べます）';
+  m.value = WX.mode;
+}
+async function wxApplyMode(atTime) {
+  if (WX.mode === 'then' && WX.ctx) {
+    try { WX.fc = await fcLoadPast(WX.ctx.t0, WX.ctx.t1); } catch (e) { WX.fc = null; }
+    if (!WX.fc) { toast('当時の風を取れませんでした（電波のある所で開いてください）'); WX.mode = 'now'; wxModeUI(); return wxApplyMode(); }
+    const t = atTime || WX.ctx.t0; WX.hour = Math.max(0, Math.min(WX.fc.n - 1, Math.round((t - WX.fc.t0) / 3600e3)));
+    for (const y of new Set([new Date(WX.ctx.t0).getFullYear(), new Date(WX.ctx.t1).getFullYear()])) await tideYear(y);
+  } else {
+    WX.mode = 'now';
+    try { await fcLoad(); } catch (e) { toast('風の予報を取れませんでした（電波のある所で開いてください）'); }
+    WX.fc = WX.fcNow;
+    if (WX.fc) WX.hour = Math.max(0, Math.min(WX.fc.n - 1, Math.round(((atTime || Date.now()) - WX.fc.t0) / 3600e3)));
+  }
+  if (WX.fc) { $('wxslider').max = WX.fc.n - 1; $('wxslider').value = WX.hour; }
+  wPanel(); lastView = '';
 }
 function fcAt(lat, lon, t) { // {u, v, s, deg, g} bilinear in space, linear in time
   const F = WX.fc; if (!F) return null;
@@ -152,22 +192,23 @@ function wFrame() {
 function wStart() { if (!wRaf) wRaf = requestAnimationFrame(wFrame); }
 function wPanel() {
   const t = wTime(), d = new Date(t), wd = '日月火水木金土'[d.getDay()];
-  const ti = tideInfo(t), w = here ? fcAt(here.lat, here.lon, t) : null;
+  const ti = tideInfo(t), then = WX.mode === 'then' && WX.ctx, pp = then ? posAt(WX.ctx.pts, t) : null;
+  const w = then ? fcAt(pp[1], pp[2], t) : here ? fcAt(here.lat, here.lon, t) : null;
   $('wxtime').textContent = `${d.getMonth() + 1}/${d.getDate()}(${wd}) ${pad2(d.getHours())}:00`;
-  $('wxinfo').innerHTML = [w ? '現在地の' + windText(w) : '', tideText(ti)].filter(Boolean).join(' ・ ') || '（予報を取得できていません）';
+  $('wxinfo').innerHTML = [w ? (then ? '航跡の場所の' : '現在地の') + windText(w) : '', tideText(ti)].filter(Boolean).join(' ・ ') || '（風を取得できていません）';
 }
 async function wxToggle() {
   WX.on = !WX.on; $('bWind').classList.toggle('on', WX.on); $('wxbar').hidden = !WX.on;
   localStorage.setItem('wxon', WX.on ? '1' : '0');
   if (!WX.on) { if (wg) wg.clearRect(0, 0, VW, VH); return; }
-  try { await fcLoad(); } catch (e) { toast('風の予報を取れませんでした（電波のある所で開いてください）'); }
-  tideYear(new Date().getFullYear());
-  if (WX.fc) { const h = Math.round((Date.now() - WX.fc.t0) / 3600e3); WX.hour = Math.max(0, Math.min(WX.fc.n - 1, h)); $('wxslider').max = WX.fc.n - 1; $('wxslider').value = WX.hour; }
-  const age = WX.fc ? Math.round((Date.now() - WX.fc.made) / 3600e3) : null;
+  tideYear(new Date().getFullYear()); wxModeUI();
+  await wxApplyMode();
+  const age = WX.mode === 'now' && WX.fc ? Math.round((Date.now() - WX.fc.made) / 3600e3) : null;
   if (age >= 3) toast(`風の予報は ${age} 時間前に取ったものです（電波のある所で更新されます）`);
   wPanel(); lastView = ''; wStart();
 }
 $('bWind').onclick = wxToggle;
+$('wxmode').onchange = e => { WX.mode = e.target.value; wxApplyMode(); };
 $('wxslider').oninput = e => { WX.hour = +e.target.value; wPanel(); lastView = ''; };
 let wxPlay = 0;
 $('wxplay').onclick = () => {
@@ -225,7 +266,9 @@ function trackInfoHTML(h, short) {
 }
 function wxTrackHit(sx, sy) { // called from tapHit (extras.js)
   const h = trackHitAt(sx, sy, 24 * dpr); if (!h) return false;
-  WX.hit = h; tapPt = ll2g(h.lat, h.lon); requestDraw(); showTap(); return true;
+  WX.hit = h; tapPt = ll2g(h.lat, h.lon); requestDraw(); showTap();
+  if (WX.on && WX.mode === 'then' && WX.fc && WX.ctx && h.t >= WX.ctx.t0 - 3600e3 && h.t <= WX.ctx.t1 + 3600e3) { WX.hour = Math.max(0, Math.min(WX.fc.n - 1, Math.round((h.t - WX.fc.t0) / 3600e3))); $('wxslider').value = WX.hour; wPanel(); lastView = ''; }
+  return true;
 }
 function wxTapExtra(pt) {
   let s = '';
@@ -256,7 +299,10 @@ function wxDrawOverlay() { // shared track (cyan) and the tapped point on a trac
   }
   if (WX.hit && tapPt) { const [sx, sy] = g2s(...ll2g(WX.hit.lat, WX.hit.lon)); ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#1f6fd6'; ctx.beginPath(); ctx.arc(sx, sy, 7 * dpr, 0, 7); ctx.fill(); ctx.stroke(); }
 }
-addEventListener('trackchange', () => { if (showTrack) wxRowsFor(shownDays).then(() => requestDraw()); });
+addEventListener('trackchange', () => {
+  if (showTrack) wxRowsFor(shownDays).then(() => requestDraw());
+  if (!$('trk').hidden && !(shownDays.length === 1 && shownDays[0] === trk.day)) { wxSetCtx('own', daysLabel(shownDays), curShown()); if (WX.on && WX.mode === 'then') wxApplyMode(); }
+});
 
 // ---------- この日の航跡を共有（リンク・ファイル） ----------
 async function packZ(obj) { const cs = new Blob([JSON.stringify(obj)]).stream().pipeThrough(new CompressionStream('deflate-raw')), u = new Uint8Array(await new Response(cs).arrayBuffer()); let b = ''; for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
@@ -338,19 +384,20 @@ async function sharedTrackInit() {
       history.replaceState(null, '', location.pathname + location.search);
     } else { const z = localStorage.getItem('sharedTrk'); if (z) WX.shared = trackUnpack(await unpackZ(z)); }
   } catch (e) { WX.shared = null; if (TRK_HASH) toast('共有された航跡を読み込めませんでした。リンクが途中で切れていないか確かめてください'); }
-  if (WX.shared && localStorage.getItem('sharedTrkGo') === '1') { localStorage.removeItem('sharedTrkGo'); goSharedTrack(true); }
+  if (WX.shared) wxSetCtx('shared', WX.shared.day, WX.shared.pts);
+  if (WX.shared && localStorage.getItem('sharedTrkGo') === '1') { localStorage.removeItem('sharedTrkGo'); WX.mode = 'then'; wxModeUI(); goSharedTrack(true); if (WX.on) wxApplyMode(); }
   sharedTrackRow();
   requestDraw();
 }
 // start the map at the shared track (its start and the area around it), not at where the receiver is
 function goSharedTrack(arrive) {
   const S = WX.shared; if (!S || !S.pts.length) return;
-  setFollow(false);
+  setFollow(false); wxSetCtx('shared', S.day, S.pts); if (!arrive && WX.on && WX.mode === 'then') wxApplyMode();
   const p0 = S.pts[0], near = S.pts.filter(p => hav(p0, p) < 2000), g = near.map(p => ll2g(p[1], p[2])), xs = g.map(p => p[0]), ys = g.map(p => p[1]);
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
   view.cx = (x0 + x1) / 2; view.cy = (y0 + y1) / 2; view.s = Math.max(0.03 * dpr, Math.min(VW / (x1 - x0 + 200), VH / (y1 - y0 + 300), 0.6 * dpr));
   requestDraw();
-  toast(arrive ? `共有された航跡（${S.day}）を水色の線で表示しています。●が出発点です。線をタップすると潮位と風が出ます` : `共有された航跡（${S.day}）`);
+  toast(arrive ? `共有された航跡（${S.day}）を水色の線で表示しています。●が出発点です。線をタップすると潮位と風、右の風ボタンで当時の風が見られます` : `共有された航跡（${S.day}）`);
 }
 function sharedTrackRow() { // in the track sheet: go back to the shared track later
   let el = $('shTrkRow');
