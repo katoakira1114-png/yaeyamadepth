@@ -178,21 +178,148 @@ $('wxplay').onclick = () => {
 addEventListener('fix', () => { if (WX.on) wPanel(); });
 // the map redraws on its own canvas; the wind layer only needs to know the view changed (checked each frame)
 
-// tap: wind and tide at the tapped point (and the track there, if any)
+// ---------- 航跡をタップ（PCはマウスを当てる）と、その時刻・潮位・風 ----------
+let wxRows = {day: null, rows: null};
+function rowsAt(rows, t) { // values at time t, interpolated between the 10-minute rows
+  if (!rows || !rows.length) return null;
+  let i = rows.findIndex(r => r.t > t); if (i < 0) i = rows.length; const a = rows[Math.max(0, i - 1)], b = rows[Math.min(rows.length - 1, i)];
+  const f = b.t > a.t ? Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t))) : 0, near = f < .5 ? a : b, o = {obs: near.obs, wave: near.wave, wg: near.wg};
+  if (a.tide != null && b.tide != null) { o.tide = Math.round(a.tide + (b.tide - a.tide) * f); o.trend = b.tide > a.tide + .3 ? '上げ' : b.tide < a.tide - .3 ? '下げ' : near.trend; }
+  if (a.ws != null && b.ws != null) { const uv = r => [-r.ws * Math.sin(r.wd * Math.PI / 180), -r.ws * Math.cos(r.wd * Math.PI / 180)], [u0, v0] = uv(a), [u1, v1] = uv(b), u = u0 + (u1 - u0) * f, v = v0 + (v1 - v0) * f;
+    o.ws = Math.hypot(u, v); o.wd = (Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360; }
+  if (Math.abs(near.t - t) > 40 * 60e3) return null;
+  return o;
+}
+function trackLines() { // the tracks on the map: [{pts, rows, kind}]
+  const L = [];
+  if (showTrack) { const pts = curShown(); if (pts.length > 1) L.push({pts, rows: wxRows.day === shownDay ? wxRows.rows : null, kind: 'own', day: shownDay}); }
+  if (WX.shared && WX.shared.pts.length > 1) L.push({pts: WX.shared.pts, rows: WX.shared.rows, kind: 'shared', day: WX.shared.day});
+  return L;
+}
+function trackHitAt(sx, sy, lim) { // nearest point on a drawn track to a screen point -> {t, lat, lon, line}
+  let best = null, bd = lim;
+  for (const L of trackLines()) {
+    const P = L.pts; let prev = g2s(...ll2g(P[0][1], P[0][2]));
+    for (let i = 1; i < P.length; i++) {
+      const cur = g2s(...ll2g(P[i][1], P[i][2]));
+      if (!trkBreak(P[i - 1], P[i])) {
+        const dx = cur[0] - prev[0], dy = cur[1] - prev[1], l2 = dx * dx + dy * dy, f = l2 ? Math.max(0, Math.min(1, ((sx - prev[0]) * dx + (sy - prev[1]) * dy) / l2)) : 0;
+        const d = Math.hypot(prev[0] + dx * f - sx, prev[1] + dy * f - sy);
+        if (d < bd) { bd = d; const a = P[i - 1], b = P[i]; best = {t: a[0] + (b[0] - a[0]) * f, lat: a[1] + (b[1] - a[1]) * f, lon: a[2] + (b[2] - a[2]) * f, line: L}; }
+      }
+      prev = cur;
+    }
+  }
+  return best;
+}
+function trackInfoHTML(h, short) {
+  const o = rowsAt(h.line.rows, h.t), ti = !o || o.tide == null ? tideInfo(h.t) : null, d = new Date(h.t);
+  const when = `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const parts = [];
+  if (o && o.tide != null) parts.push(`潮位 <b>${o.tide}cm</b>（${o.trend}）`); else if (ti) parts.push(`潮位 <b>${ti.cm}cm</b>（${ti.trend}）`);
+  if (o && o.ws != null) parts.push(`風 <b>${dirName(o.wd)} ${o.ws.toFixed(1)}m/s</b>${o.wg ? `（突風${o.wg}）` : ''}`);
+  if (o && o.obs) parts.push(`観測 ${o.obs.n} ${o.obs.calm ? '静穏' : dirName(o.obs.wd) + ' ' + o.obs.ws + 'm/s'}`);
+  if (o && o.wave != null && !short) parts.push(`波 ${o.wave}m`);
+  if (!o && !short) parts.push('<small>風は Wi-Fi のときに付きます</small>');
+  return `<b>${h.line.kind === 'shared' ? '共有された航跡' : '航跡'} ${when}</b>${short ? '<br>' : ' ・ '}${parts.join(' ・ ')}`;
+}
+function wxTrackHit(sx, sy) { // called from tapHit (extras.js)
+  const h = trackHitAt(sx, sy, 24 * dpr); if (!h) return false;
+  WX.hit = h; tapPt = ll2g(h.lat, h.lon); requestDraw(); showTap(); return true;
+}
 function wxTapExtra(pt) {
+  let s = '';
+  const h = WX.hit; if (h) { const g = ll2g(h.lat, h.lon); if (Math.hypot(g[0] - pt[0], g[1] - pt[1]) < 0.01) s += '<br>' + trackInfoHTML(h) + (h.line.kind === 'shared' ? ' <button id="bShTrkDel" style="margin-top:6px;padding:5px 12px">共有された航跡を消す</button>' : ''); else WX.hit = null; }
   const [lat, lon] = g2ll(pt[0], pt[1]), t = WX.on ? wTime() : Date.now();
   const w = fcAt(lat, lon, t), ti = tideInfo(t);
-  let s = (w || ti) ? `<br><small>${WX.on ? '表示中の時刻' : '今'}: ${[windText(w), tideText(ti)].filter(Boolean).join(' ・ ')}</small>` : '';
-  const r = trackRowNear(pt);
-  if (r) s += `<br><small>航跡 ${hm(r.t)} の記録: ${[r.ws != null ? `風 <b>${dirName(r.wd)} ${r.ws.toFixed(1)}m/s</b>（予報モデル）` : '', r.obs ? `観測 ${r.obs.n} ${dirName(r.obs.wd)} ${r.obs.ws}m/s` : '', r.tide != null ? `潮位 <b>${r.tide}cm</b>（${r.trend}）` : '', r.wave != null ? `波 ${r.wave}m` : ''].filter(Boolean).join(' ・ ')}</small>`;
+  if (!WX.hit && (w || ti)) s += `<br><small>${WX.on ? '表示中の時刻' : '今'}: ${[windText(w), tideText(ti)].filter(Boolean).join(' ・ ')}</small>`;
+  setTimeout(() => { const b = $('bShTrkDel'); if (b) b.onclick = () => { WX.shared = null; WX.hit = null; localStorage.removeItem('sharedTrk'); tapPt = null; $('tap').hidden = true; requestDraw(); }; }, 0);
   return s;
 }
-let wxRows = {day: null, rows: null};
-function trackRowNear(pt) {
-  if (!wxRows.rows || wxRows.day !== shownDay || !showTrack) return null;
-  let best = null, bd = 30 * dpr / view.s;
-  for (const r of wxRows.rows) { const [gx, gy] = ll2g(r.lat, r.lon), d = Math.hypot(gx - pt[0], gy - pt[1]); if (d < bd) { bd = d; best = r; } }
-  return best;
+// PC: show the same thing when the mouse is over a track
+let tipT = 0;
+addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse' || e.buttons || e.target.id !== 'map') { const tp = $('wxtip'); if (tp) tp.hidden = true; return; }
+  if (performance.now() - tipT < 60) return; tipT = performance.now();
+  let tp = $('wxtip'); if (!tp) { tp = document.createElement('div'); tp.id = 'wxtip'; tp.className = 'card'; tp.style.cssText = 'position:fixed;pointer-events:none;padding:6px 9px;font-size:12px;z-index:5;max-width:260px'; document.body.appendChild(tp); }
+  const h = trackHitAt(e.clientX * dpr, e.clientY * dpr, 14 * dpr);
+  if (!h) { tp.hidden = true; return; }
+  tp.innerHTML = trackInfoHTML(h, true); tp.hidden = false; tp.style.left = (e.clientX + 14) + 'px'; tp.style.top = (e.clientY + 14) + 'px';
+});
+function wxDrawOverlay() { // shared track (cyan) and the tapped point on a track
+  const S = WX.shared;
+  if (S && S.pts.length > 1) {
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#3fe0ff'; ctx.globalAlpha = .9; ctx.beginPath();
+    S.pts.forEach((p, i) => { const [sx, sy] = g2s(...ll2g(p[1], p[2])); !i || trkBreak(S.pts[i - 1], p) ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy); });
+    ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  if (WX.hit && tapPt) { const [sx, sy] = g2s(...ll2g(WX.hit.lat, WX.hit.lon)); ctx.lineWidth = 3 * dpr; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#1f6fd6'; ctx.beginPath(); ctx.arc(sx, sy, 7 * dpr, 0, 7); ctx.fill(); ctx.stroke(); }
+}
+addEventListener('trackchange', () => { if (showTrack) wxRowsFor(shownDay).then(() => requestDraw()); });
+
+// ---------- この日の航跡を共有（リンク・ファイル） ----------
+async function packZ(obj) { const cs = new Blob([JSON.stringify(obj)]).stream().pipeThrough(new CompressionStream('deflate-raw')), u = new Uint8Array(await new Response(cs).arrayBuffer()); let b = ''; for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); return btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+async function unpackZ(s) { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')), u = Uint8Array.from(b, c => c.charCodeAt(0)); return JSON.parse(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()); }
+function thinTrack(pts, max) { // keep pen lifts, drop points closer than a growing step
+  for (let step = 5; ; step *= 1.4) {
+    const o = [pts[0]];
+    for (let i = 1; i < pts.length; i++) { const p = pts[i], q = o[o.length - 1]; if (i === pts.length - 1 || trkBreak(pts[i - 1], p) || trkBreak(p, pts[i + 1] || p) || hav(q, p) >= step) o.push(p); }
+    if (o.length <= max || step > 5000) return o;
+  }
+}
+async function trackPack(day) {
+  const pts = day === trk.day ? trk.pts : await loadTrack(day); if (pts.length < 2) return null;
+  let w = await kv.get('wx:' + day).catch(() => null);
+  if (!w && navigator.onLine) { toast('潮位と風を付けています…'); w = await enrichDay(day).catch(() => null); }
+  const P = thinTrack(pts, 500), t0 = Math.round(P[0][0] / 1000), la0 = Math.round(P[0][1] * 1e5), lo0 = Math.round(P[0][2] * 1e5);
+  const T = [], A = [], O = []; let pt = t0, pa = la0, po = lo0;
+  for (const p of P) { const t = Math.round(p[0] / 1000), a = Math.round(p[1] * 1e5), o = Math.round(p[2] * 1e5); T.push(t - pt); A.push(a - pa); O.push(o - po); pt = t; pa = a; po = o; }
+  const ST = AMEDAS.map(a => a[1]);
+  const R = w ? w.rows.map(r => [Math.round((r.t / 1000 - t0) / 60), r.tide ?? null, r.ws != null ? Math.round(r.ws * 10) : null, r.wd ?? null, r.wg ?? null, r.obs ? ST.indexOf(r.obs.n) : null, r.obs ? Math.round(r.obs.ws * 10) : null, r.obs ? (r.obs.calm ? -1 : r.obs.wd) : null, r.wave != null ? Math.round(r.wave * 10) : null, Math.round(r.lat * 1e5) - la0, Math.round(r.lon * 1e5) - lo0]) : [];
+  return {v: 1, d: day, t0, a0: la0, o0: lo0, T, A, O, R};
+}
+function trackUnpack(k) {
+  const ST = AMEDAS.map(a => a[1]), pts = []; let t = k.t0, a = k.a0, o = k.o0;
+  for (let i = 0; i < k.T.length; i++) { t += k.T[i]; a += k.A[i]; o += k.O[i]; pts.push([t * 1000, a / 1e5, o / 1e5, 10]); }
+  const rows = (k.R || []).map((r, i, R) => ({t: (k.t0 + r[0] * 60) * 1000, tide: r[1], ws: r[2] != null ? r[2] / 10 : null, wd: r[3], wg: r[4], obs: r[5] != null && r[5] >= 0 ? {n: ST[r[5]], ws: r[6] / 10, wd: r[7] < 0 ? 0 : r[7], calm: r[7] < 0} : null, wave: r[8] != null ? r[8] / 10 : null, lat: (k.a0 + r[9]) / 1e5, lon: (k.o0 + r[10]) / 1e5}));
+  rows.forEach((r, i) => { const n = rows[i + 1] || r, p = rows[i - 1] || r; r.trend = r.tide == null ? '' : (n.tide - p.tide > .3 ? '上げ' : n.tide - p.tide < -.3 ? '下げ' : '止まり'); });
+  return {day: k.d, pts, rows};
+}
+async function shareTrackLink(day) {
+  const k = await trackPack(day); if (!k) { toast('この日の航跡がありません'); return; }
+  const z = await packZ(k), web = location.protocol === 'https:' && !NATIVE && !/^(localhost|127\.)/.test(location.hostname);
+  let key = ''; try { key = localStorage.getItem('k') || ''; } catch (e) {}
+  const url = (web ? location.origin + location.pathname : SHARE_BASE) + '#trk=' + z + (key ? '&k=' + key.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '');
+  const title = `${day} の航跡`, text = `${title}（潮位・風つき）\n八重山 水深マップで見られます（ブラウザで開けます）。線をタップすると、その時刻の潮位と風が出ます。`;
+  if (NATIVE && NATIVE.shareText) { try { await NATIVE.shareText(title, text, url); return; } catch (e) { if (/cancel/i.test(e.message || '')) return; } }
+  else if (navigator.share) { try { await navigator.share({title, text, url}); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  $('shtxt').value = text + '\n' + url; $('bShLine').href = 'https://line.me/R/share?text=' + encodeURIComponent(text + '\n' + url); $('sh').hidden = false;
+}
+async function shareTrackFile(day) {
+  const pts = day === trk.day ? trk.pts : await loadTrack(day); if (pts.length < 2) { toast('この日の航跡がありません'); return; }
+  let w = await kv.get('wx:' + day).catch(() => null);
+  if (!w && navigator.onLine) { toast('潮位と風を付けています…'); w = await enrichDay(day).catch(() => null); }
+  const name = `航跡_${day}.csv`, body = w ? csvOf(day, w.rows) : csvOf(day, pts.map(p => ({t: p[0], lat: p[1], lon: p[2]})));
+  if (NATIVE && NATIVE.shareFile) { try { await NATIVE.shareFile(name, body); } catch (e) { if (!/cancel/i.test(e.message || '')) toast('共有できませんでした'); } return; }
+  const file = new File([body], name, {type: 'text/csv'});
+  try { if (navigator.canShare && navigator.canShare({files: [file]})) { await navigator.share({files: [file]}); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+}
+// a shared track that came with the link (#trk=...)
+const TRK_HASH = (location.hash.match(/[#&]trk=([A-Za-z0-9_-]+)/) || [])[1] || null;
+async function sharedTrackInit() {
+  try {
+    if (TRK_HASH) { WX.shared = trackUnpack(await unpackZ(TRK_HASH)); localStorage.setItem('sharedTrk', TRK_HASH); history.replaceState(null, '', location.pathname + location.search); }
+    else { const z = localStorage.getItem('sharedTrk'); if (z) WX.shared = trackUnpack(await unpackZ(z)); }
+  } catch (e) { WX.shared = null; }
+  if (TRK_HASH && WX.shared) {
+    setFollow(false);
+    const g = WX.shared.pts.map(p => ll2g(p[1], p[2])), xs = g.map(p => p[0]), ys = g.map(p => p[1]);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    view.cx = (x0 + x1) / 2; view.cy = (y0 + y1) / 2; view.s = Math.min(VW / (x1 - x0 + 300), VH / (y1 - y0 + 300), 0.5 * dpr);
+    toast(`共有された航跡（${WX.shared.day}）を水色の線で表示しています。線をタップすると潮位と風が出ます`);
+  }
+  requestDraw();
 }
 async function wxRowsFor(day) { if (wxRows.day !== day) { const w = await kv.get('wx:' + day).catch(() => null); wxRows = {day, rows: w ? w.rows : null}; } return wxRows.rows; }
 
@@ -349,6 +476,9 @@ if (navigator.connection && navigator.connection.addEventListener) navigator.con
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(autoSync, 5000); });
 setInterval(autoSync, 30 * 60e3);
 async function wxInit() {
+  sharedTrackInit();
+  const b1 = $('bTrkShare'); if (b1) b1.onclick = () => shareTrackLink(shownDay);
+  const b2 = $('bTrkCsv'); if (b2) b2.onclick = () => shareTrackFile(shownDay);
   const au = $('wxauto'); if (au) { au.checked = localStorage.getItem('wxAuto') !== '0'; au.onchange = () => { localStorage.setItem('wxAuto', au.checked ? '1' : '0'); if (au.checked) autoSync(); }; }
   const bs = $('bWxSync'); if (bs) bs.onclick = () => wxSync(true);
   if (localStorage.getItem('wxon') === '1') wxToggle();
