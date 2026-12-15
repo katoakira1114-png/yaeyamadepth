@@ -197,22 +197,45 @@ function trackRowNear(pt) {
 async function wxRowsFor(day) { if (wxRows.day !== day) { const w = await kv.get('wx:' + day).catch(() => null); wxRows = {day, rows: w ? w.rows : null}; } return wxRows.rows; }
 
 // ---------- 航跡に潮位と風を付ける ----------
-const WX_VER = 1;
+const WX_VER = 2; // 2: 10日より前の観測（気象庁の過去データ）も付ける
 function posAt(pts, t) { let i = pts.findIndex(p => p[0] >= t); if (i < 0) return pts[pts.length - 1]; if (i === 0) return pts[0]; const a = pts[i - 1], b = pts[i], f = (t - a[0]) / Math.max(1, b[0] - a[0]); return [t, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]; }
-const AMEDAS = [['94081', '石垣島', 24.3367, 124.1633], ['94001', '伊原間', 24.5067, 124.28], ['94086', '盛山', 24.395, 124.245], ['94062', '西表島', 24.4267, 123.765], ['94101', '大原', 24.265, 123.8717], ['94116', '波照間', 24.055, 123.7667], ['94017', '与那国島', 24.4667, 123.01]];
-async function amedasFor(rows) { // observed 10-min wind at the nearest station (JMA keeps about 10 days)
-  if (Date.now() - rows[0].t > 9.5 * 86400e3) return;
-  const blocks = new Map();
+// 風の観測所（気象庁アメダス）: [コード, 名前, 緯度, 経度, 過去データの種類, 番号]
+const AMEDAS = [['94081', '石垣島', 24.3367, 124.1633, 's', 47918], ['94001', '伊原間', 24.5067, 124.28, 'a', 1145], ['94086', '盛山', 24.395, 124.245, 'a', 1639], ['94062', '西表島', 24.4267, 123.765, 's', 47917], ['94101', '大原', 24.265, 123.8717, 'a', 1251], ['94116', '波照間', 24.055, 123.7667, 'a', 1354], ['94017', '与那国島', 24.4667, 123.01, 's', 47912]];
+// 10日より前: 気象庁「過去の気象データ検索」の10分値の表（何年前でも取れる）を読む
+async function etrnDay(st, ymd) { // {'HH:MM': {ws, wd|null(静穏)}}
+  const ck = `etrn:${st[0]}:${ymd}`, c = await kv.get(ck).catch(() => null); if (c) return c;
+  const [y, m, d] = ymd.split('-').map(Number);
+  const r = await fetch(`https://www.data.jma.go.jp/stats/etrn/view/10min_${st[4]}1.php?prec_no=91&block_no=${st[5]}&year=${y}&month=${m}&day=${d}&view=`);
+  if (!r.ok) return null;
+  const t = new DOMParser().parseFromString(await r.text(), 'text/html').querySelector('table#tablefix1'); if (!t) return null;
+  const iw = st[4] === 's' ? 6 : 4, out = {};
+  for (const tr of t.rows) {
+    const c = [...tr.cells].map(x => x.textContent.trim()); if (!/^\d\d:\d\d$/.test(c[0])) continue;
+    const ws = parseFloat(c[iw]), dn = (c[iw + 1] || '').replace(/[\s)\]#×]/g, ''); if (isNaN(ws)) continue;
+    const k = DIRS16.indexOf(dn); out[c[0]] = {ws, wd: k >= 0 ? k * 22.5 : null};
+  }
+  if (!Object.keys(out).length) return null;
+  if (Date.now() - Date.parse(ymd + 'T23:59:59+09:00') > 86400e3) kv.set(ck, out).catch(() => {}); // 確定した日だけ保存
+  return out;
+}
+async function amedasFor(rows) { // nearest station's observed 10-min wind
+  const recent = Date.now() - rows[0].t < 9.5 * 86400e3, blocks = new Map();
   for (const r of rows) {
     const st = AMEDAS.map(a => [Math.hypot((a[2] - r.lat) * 111, (a[3] - r.lon) * 101), a]).sort((x, y) => x[0] - y[0])[0][1];
-    const j = new Date(r.t + 9 * 3600e3), hh = Math.floor(j.getUTCHours() / 3) * 3, key = `${st[0]}/${j.toISOString().slice(0, 10).replace(/-/g, '')}_${pad2(hh)}`;
-    r._st = st; r._k = key; r._ts = j.toISOString().slice(0, 16).replace(/[-T:]/g, '').slice(0, 11) + '0';
-    blocks.set(key, null);
+    const tq = Math.round(r.t / 600e3) * 600e3, j = new Date(tq + 9 * 3600e3);
+    r._st = st;
+    if (recent) { const hh = Math.floor(j.getUTCHours() / 3) * 3; r._k = `${st[0]}/${j.toISOString().slice(0, 10).replace(/-/g, '')}_${pad2(hh)}`; r._ts = j.toISOString().slice(0, 16).replace(/[-T:]/g, '') + '00'; }
+    else { const midnight = j.getUTCHours() === 0 && j.getUTCMinutes() === 0, jd = midnight ? new Date(j.getTime() - 86400e3) : j; r._k = `E${st[0]}|${jd.toISOString().slice(0, 10)}`; r._ts = midnight ? '24:00' : j.toISOString().slice(11, 16); }
+    blocks.set(r._k, null);
   }
-  await Promise.all([...blocks.keys()].map(async k => { try { const r = await fetch(`https://www.jma.go.jp/bosai/amedas/data/point/${k}.json`); if (r.ok) blocks.set(k, await r.json()); } catch (e) {} }));
+  await Promise.all([...blocks.keys()].map(async k => { try {
+    if (k[0] === 'E') { const [code, ymd] = k.slice(1).split('|'); blocks.set(k, await etrnDay(AMEDAS.find(a => a[0] === code), ymd)); }
+    else { const r = await fetch(`https://www.jma.go.jp/bosai/amedas/data/point/${k}.json`); if (r.ok) blocks.set(k, await r.json()); }
+  } catch (e) {} }));
   for (const r of rows) {
-    const b = blocks.get(r._k), o = b && b[r._ts + '00'];
-    if (o && o.wind && o.windDirection && o.windDirection[0] != null) r.obs = {n: r._st[1], ws: o.wind[0], wd: (o.windDirection[0] % 16) * 22.5, calm: o.windDirection[0] === 0};
+    const b = blocks.get(r._k), o = b && b[r._ts];
+    if (o && 'ws' in o) r.obs = {n: r._st[1], ws: o.ws, wd: o.wd ?? 0, calm: o.wd == null};
+    else if (o && o.wind && o.windDirection && o.windDirection[0] != null) r.obs = {n: r._st[1], ws: o.wind[0], wd: (o.windDirection[0] % 16) * 22.5, calm: o.windDirection[0] === 0};
     delete r._st; delete r._k; delete r._ts;
   }
 }
@@ -301,7 +324,7 @@ async function wxSync(manual) {
       const pts = day === trk.day ? trk.pts : await loadTrack(day); if (pts.length < 2) continue;
       let w = await kv.get('wx:' + day).catch(() => null);
       const changed = !w || w.ver !== WX_VER || w.n !== pts.length || w.last !== pts[pts.length - 1][0];
-      const obsLater = w && !w.rows.some(r => r.obs) && Date.now() - pts[0][0] < 9 * 86400e3;
+      const obsLater = w && !w.rows.some(r => r.obs) && Date.now() - w.made > 6 * 3600e3;
       if (changed || obsLater) { msg(`潮位と風を付けています… ${day}`); w = await enrichDay(day) || w; done++; }
       if (!w || !DRV()) continue;
       const up = await kv.get('up:' + day).catch(() => null);
