@@ -141,7 +141,26 @@ async function saveTrack() { if (!trkDirty) return; trkDirty = false; await kv.s
 setInterval(saveTrack, 15000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveTrack(); else if (wakeOn) requestWake(); });
 addEventListener('pagehide', saveTrack);
-function curShown() { return shownDay === trk.day ? trk.pts : (shownPts || []); }
+// 2026-12-15: an outing that runs past midnight is stored per day but shown as one track (shownDays).
+let shownDays = [shownDay], joinPrev = null; // joinPrev: earlier days of the run when it reaches today
+const trkJoin = () => { try { return localStorage.getItem('trkJoin') !== '0'; } catch (e) { return true; } };
+function curShown() {
+  if (!shownDays.includes(trk.day)) return shownPts || [];
+  if (!joinPrev || !joinPrev.length) return trk.pts;
+  if (curShown.n !== trk.pts.length || curShown.p !== joinPrev) { curShown.c = joinPrev.concat(trk.pts); curShown.n = trk.pts.length; curShown.p = joinPrev; }
+  return curShown.c;
+}
+const nextDayKey = k => dayKey(Date.parse(k + 'T12:00:00') + 86400e3);
+async function dayEnds(day) { const p = day === trk.day ? trk.pts : await loadTrack(day); return p.length ? [p[0][0], p[p.length - 1][0]] : null; }
+async function joinDays(day, keys) { // neighbouring days whose records continue into each other (gap of 3 hours or less)
+  const ks = [...new Set(keys)].sort(), i = ks.indexOf(day), out = [day], GAP = 3 * 3600e3;
+  if (i < 0) return out;
+  const linked = async (a, b) => { if (nextDayKey(a) !== b) return false; const x = await dayEnds(a), y = await dayEnds(b); return !!(x && y && y[0] - x[1] <= GAP); };
+  for (let j = i; j > 0 && await linked(ks[j - 1], ks[j]); j--) out.unshift(ks[j - 1]);
+  for (let j = i; j < ks.length - 1 && await linked(ks[j], ks[j + 1]); j++) out.push(ks[j + 1]);
+  return out;
+}
+async function ptsForDays(days) { const a = []; for (const d of days) a.push(...(d === trk.day ? trk.pts : await loadTrack(d))); return a.sort((x, y) => x[0] - y[0]); }
 
 let trkLoaded = false, trkPending = [];
 function onFix(p) {
@@ -150,7 +169,7 @@ function onFix(p) {
   if (!trkLoaded) { trkPending.push(p); return; } // today's saved track is still loading: don't start a second one
   if (Date.now() - t > 10 * 60000 && dayKey(t) !== trk.day) return; // a stale fix from another day
   const day = dayKey(t);
-  if (day !== trk.day) { saveTrack(); if (shownDay === trk.day) shownDay = day; trk = {day, pts: []}; }
+  if (day !== trk.day) { saveTrack(); if (shownDays.includes(trk.day)) { joinPrev = (joinPrev || []).concat(trk.pts); shownDays = trkJoin() ? [...shownDays, day] : [day]; if (!trkJoin()) joinPrev = null; shownDay = day; } trk = {day, pts: []}; }
   const last = trk.pts[trk.pts.length - 1];
   if (last) {
     const [a, b] = ll2g(last[1], last[2]), [c, d] = ll2g(lat, lon), m = Math.hypot(a - c, b - d);
@@ -398,7 +417,7 @@ function drawOverlays() {
     if (label) { ctx.lineWidth = 3 * dpr; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.strokeText(w.name, sx + r * 1.4, sy - r * 2); ctx.fillStyle = '#fff'; ctx.fillText(w.name, sx + r * 1.4, sy - r * 2); }
   }
   for (const p of photos) {
-    if (showTrack === false && dayKey(p.t) === shownDay) continue;
+    if (showTrack === false && shownDays.includes(dayKey(p.t))) continue;
     const [sx, sy] = g2s(...ll2g(p.lat, p.lon)), r = 7 * dpr;
     ctx.fillStyle = '#a259ff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * dpr;
     ctx.beginPath(); ctx.roundRect ? ctx.roundRect(sx - r, sy - r * .75, r * 2, r * 1.5, 3 * dpr) : ctx.rect(sx - r, sy - r * .75, r * 2, r * 1.5); ctx.fill(); ctx.stroke();
@@ -517,14 +536,17 @@ $('bWpClose').onclick = () => { $('wp').hidden = true; };
 async function openTrack(day) {
   await saveTrack();
   shownDay = day || shownDay;
-  shownPts = shownDay === trk.day ? null : await loadTrack(shownDay);
-  const keys = ((await kv.keys().catch(() => [])) || []).filter(k => typeof k === 'string' && k.startsWith('trk:')).map(k => k.slice(4));
+  const keys = ((await kv.keys().catch(() => [])) || []).filter(k => typeof k === 'string' && /^trk:\d{4}-\d\d-\d\d$/.test(k)).map(k => k.slice(4));
   if (!keys.includes(trk.day)) keys.push(trk.day);
+  shownDays = trkJoin() ? await joinDays(shownDay, keys) : [shownDay];
+  if (shownDays.includes(trk.day)) { shownPts = null; joinPrev = await ptsForDays(shownDays.filter(d => d < trk.day)); }
+  else { shownPts = await ptsForDays(shownDays); joinPrev = null; }
   keys.sort().reverse();
-  $('trkday').innerHTML = keys.map(k => `<option value="${k}"${k === shownDay ? ' selected' : ''}>${k}${k === trk.day ? '（今日）' : ''}</option>`).join('');
-  const pts = curShown(), s = trackStats(pts);
-  $('trkstat').innerHTML = pts.length > 1 ? `${hm(s.t0)}〜${hm(s.t1)} ・ 距離 <b>${fmtDist(s.m)}</b> ・ ${pts.length}点` : 'この日の航跡はまだありません。';
-  const ph = photos.filter(p => dayKey(p.t) === shownDay);
+  $('trkday').innerHTML = keys.map(k => `<option value="${k}"${k === shownDay ? ' selected' : ''}>${k}${k === trk.day ? '（今日）' : ''}${shownDays.length > 1 && shownDays.includes(k) && k !== shownDay ? '（つながり）' : ''}</option>`).join('');
+  const pts = curShown(), s = trackStats(pts), md = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${hm(t)}`; };
+  $('trkstat').innerHTML = pts.length > 1 ? (shownDays.length > 1 ? `<b>${shownDays.length}日つづきの記録</b><br>${md(s.t0)}〜${md(s.t1)}` : `${hm(s.t0)}〜${hm(s.t1)}`) + ` ・ 距離 <b>${fmtDist(s.m)}</b> ・ ${pts.length}点` : 'この日の航跡はまだありません。';
+  $('trkjoin').checked = trkJoin();
+  const ph = photos.filter(p => shownDays.includes(dayKey(p.t)));
   $('phlist').innerHTML = ph.length ? '' : '<p><small>この日の写真はありません。</small></p>';
   for (const p of ph) {
     const im = document.createElement('img'); im.className = 'th'; im.dataset.id = p.id; im.alt = hm(p.t);
@@ -534,19 +556,20 @@ async function openTrack(day) {
   $('trkmode').value = trkMode(shownDay);
   $('trkshow').checked = showTrack; $('wake').checked = wakeOn; $('bgrec').checked = localStorage.getItem('bgrec') !== '0';
   $('trk').hidden = false; requestDraw(); window.dispatchEvent(new Event('trackchange'));
-  if (typeof wxSheet === 'function') wxSheet(shownDay);
+  if (typeof wxSheet === 'function') wxSheet(shownDays);
 }
 $('bTrk').onclick = () => openTrack();
 $('bCam').onclick = () => $('cam').click();
 $('trkday').onchange = e => openTrack(e.target.value);
 $('trkmode').onchange = async e => {
-  try { localStorage.setItem('trkmode:' + shownDay, e.target.value); } catch (er) {}
-  if (shownDay === trk.day) { await saveTrack(); trk.pts = await loadTrack(trk.day); } else shownPts = await loadTrack(shownDay);
+  try { for (const d of shownDays) localStorage.setItem('trkmode:' + d, e.target.value); } catch (er) {}
+  if (shownDays.includes(trk.day)) { await saveTrack(); trk.pts = await loadTrack(trk.day); }
   openTrack(shownDay);
 };
+$('trkjoin').onchange = e => { try { localStorage.setItem('trkJoin', e.target.checked ? '1' : '0'); } catch (er) {} openTrack(shownDay); };
 $('trkshow').onchange = e => { showTrack = e.target.checked; requestDraw(); window.dispatchEvent(new Event('trackchange')); };
 $('phlist').onclick = e => { const im = e.target.closest('img'); if (im) openPhoto(im.dataset.id); };
-$('bTrkGpx').onclick = () => exportGPX('航跡_' + shownDay, curShown(), [], photos.filter(p => dayKey(p.t) === shownDay));
+$('bTrkGpx').onclick = () => exportGPX('航跡_' + (shownDays.length > 1 ? shownDays[0] + '〜' + shownDays[shownDays.length - 1] : shownDay), curShown(), [], photos.filter(p => shownDays.includes(dayKey(p.t))));
 $('bTrkDel').onclick = async () => {
   if (!confirm(`${shownDay} の航跡を消しますか？（写真と地点は残ります）`)) return;
   if (shownDay === trk.day) { trk.pts = []; trkDirty = false; }
