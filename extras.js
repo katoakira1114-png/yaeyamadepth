@@ -437,6 +437,7 @@ async function openTrack(day) {
   }
   $('trkshow').checked = showTrack; $('wake').checked = wakeOn; $('bgrec').checked = localStorage.getItem('bgrec') !== '0';
   $('trk').hidden = false; requestDraw(); window.dispatchEvent(new Event('trackchange'));
+  if (typeof wxSheet === 'function') wxSheet(shownDay);
 }
 $('bTrk').onclick = () => openTrack();
 $('bCam').onclick = () => $('cam').click();
@@ -672,4 +673,5 @@ async function extrasInit() {
   trkLoaded = true; const pend = trkPending; trkPending = []; pend.forEach(onFix);
   requestDraw();
   showSharedOnArrival();
+  if (typeof wxInit === 'function') wxInit();
 }
