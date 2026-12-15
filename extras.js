@@ -40,12 +40,27 @@ function isSpike(a, s, b) { // s jumps away from a and comes straight back to b
   const d1 = gdist(a, s), d2 = gdist(s, b), d0 = gdist(a, b), v1 = d1 / Math.max(1, (s[0] - a[0]) / 1000), v2 = d2 / Math.max(1, (b[0] - s[0]) / 1000);
   return d1 > 80 && d2 > 80 && d0 < 0.5 * Math.min(d1, d2) && (v1 > 25 || v2 > 25);
 }
+let reachWalk = false; // true while cleaning a day that was on foot (walking speed is the limit)
 function reachable(a, b) { // could you get from fix a to fix b? (walk, car, boat; a plane only over long gaps)
-  const d = hav(a, b), dt = Math.max(1, (b[0] - a[0]) / 1000), slack = 60 + (a[3] || 20) + (b[3] || 20);
+  const d = hav(a, b), dt = Math.max(1, (b[0] - a[0]) / 1000), slack = (reachWalk ? 30 : 60) + (a[3] || 20) + (b[3] || 20);
   if (d <= slack) return true;
-  return (d - slack) / dt <= (dt > 1800 ? 280 : 45);
+  return (d - slack) / dt <= (reachWalk ? 3 : dt > 1800 ? 280 : 45);
 }
-function cleanTrack(pts) {
+// 2026-12-15 v5: how the day was travelled. 'walk' = on foot (over 3 m/s is impossible), 'move' = car/boat too,
+// 'auto' = on foot unless the track has a real vehicle run (5+ legs in a row, each under 400 m, all over 4 m/s).
+const trkMode = day => { try { return localStorage.getItem('trkmode:' + day) || 'auto'; } catch (e) { return 'auto'; } };
+function hasVehicleRun(o) {
+  let run = 0;
+  for (let i = 1; i < o.length; i++) { const d = hav(o[i - 1], o[i]), v = d / Math.max(1, (o[i][0] - o[i - 1][0]) / 1000); run = d < 400 && v > 4 ? run + 1 : 0; if (run >= 5) return true; }
+  return false;
+}
+function cleanTrack(pts, mode) {
+  if (mode === 'walk') { reachWalk = true; try { return cleanTrack1(pts); } finally { reachWalk = false; } }
+  const o = cleanTrack1(pts);
+  if (mode === 'move' || hasVehicleRun(o)) return o;
+  reachWalk = true; try { return cleanTrack1(pts); } finally { reachWalk = false; }
+}
+function cleanTrack1(pts) {
   let o = pts.filter(p => p && isFinite(p[0]) && isFinite(p[1]) && isFinite(p[2]) && Math.abs(p[1]) <= 90 && Math.abs(p[2]) <= 180).sort((a, b) => a[0] - b[0]);
   o = o.filter((p, i) => !i || p[0] !== o[i - 1][0]);
   if (o.length < 3) return o;
@@ -71,6 +86,8 @@ function cleanTrack(pts) {
     // believe the jump once 5 distinct fixes over 2 minutes or more agree with the new place
     if (pend.length >= 5 && distinct(pend) >= 4 && pend[pend.length - 1][0] - pend[0][0] >= 120e3) { keep.push(...pend); pend = []; }
   }
+  // fixes before the chosen start that lead into it at a believable pace (the real start of the walk)
+  for (let i = s - 1; i >= 0; i--) if (reachable(o[i], keep[0])) keep.unshift(o[i]);
   return dropExcursions(keep);
 }
 // 2026-12-15 v3: an excursion = one or a few fixes that leave the place you are and come back to it within 10 minutes,
@@ -92,6 +109,15 @@ function dropExcursions(o) {
         if (far > Math.max(120, 3 * back) + (o[kf][3] || 20) && (v > lim || vb > lim)) { for (let k = i + 1; k < j; k++) drop.add(k); i = j - 1; }
         break;
       }
+      if (drop.has(i + 1)) continue;
+      // a sparse trip out to a far place and straight back (a few lone fixes, no track in between): nothing shows it was real
+      for (let j = i + 2; j < o.length && j - i <= 8 && o[j][0] - a[0] <= 3 * 3600e3; j++) {
+        const back = hav(a, o[j]); if (back > Math.max(200, 40 + (a[3] || 20) + (o[j][3] || 20))) continue;
+        let far = 0, minLeg = Infinity; for (let k = i + 1; k <= j; k++) { far = Math.max(far, hav(a, o[k])); if (k < j) minLeg = Math.min(minLeg, hav(o[k - 1], o[k])); }
+        minLeg = Math.min(minLeg, hav(o[j - 1], o[j]));
+        if (far > 800 && minLeg > 250) { for (let k = i + 1; k < j; k++) drop.add(k); i = j - 1; }
+        break;
+      }
     }
     if (!drop.size) break;
     o = o.filter((_, k) => !drop.has(k));
@@ -104,7 +130,7 @@ async function loadTrack(day) {
   const cur = (await kv.get('trk:' + day).catch(() => null)) || [], orig = await kv.get('trkraw:' + day).catch(() => null);
   // clean from the original fixes (kept since 12/8) plus anything recorded after them
   const raw = orig && orig.length ? [...orig, ...cur.filter(p => p[0] > orig[orig.length - 1][0])] : cur;
-  const pts = cleanTrack(raw);
+  const pts = cleanTrack(raw, trkMode(day));
   if (pts.length !== cur.length || pts.some((p, i) => p !== cur[i] && (p[0] !== cur[i][0]))) {
     if (!orig) await kv.set('trkraw:' + day, raw).catch(() => {});
     await kv.set('trk:' + day, pts).catch(() => {});
@@ -341,8 +367,16 @@ function drawOverlays() {
       const i0 = Math.floor(b * (n - 1) / bins), i1 = Math.floor((b + 1) * (n - 1) / bins);
       if (i1 <= i0) continue;
       ctx.strokeStyle = TRK_COL[b]; ctx.beginPath();
-      for (let i = i0; i <= i1; i++) { const [gx, gy] = ll2g(pts[i][1], pts[i][2]), [sx, sy] = g2s(gx, gy); i === i0 || trkBreak(pts[i - 1], pts[i]) ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy); }
+      const sparse = [];
+      for (let i = i0; i <= i1; i++) { const [gx, gy] = ll2g(pts[i][1], pts[i][2]), [sx, sy] = g2s(gx, gy);
+        if (i === i0 || trkBreak(pts[i - 1], pts[i])) ctx.moveTo(sx, sy);
+        else if (hav(pts[i - 1], pts[i]) > 300) { sparse.push(i); ctx.moveTo(sx, sy); } else ctx.lineTo(sx, sy); }
       ctx.stroke();
+      if (sparse.length) { // no fixes in between (app asleep etc.): a thin dashed line, the real way is unknown
+        ctx.save(); ctx.setLineDash([6 * dpr, 6 * dpr]); ctx.lineWidth = 1.5 * dpr; ctx.globalAlpha = .6; ctx.beginPath();
+        for (const i of sparse) { const a = g2s(...ll2g(pts[i - 1][1], pts[i - 1][2])), b = g2s(...ll2g(pts[i][1], pts[i][2])); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
+        ctx.stroke(); ctx.restore();
+      }
     }
     ctx.globalAlpha = 1;
     const [sx, sy] = g2s(...ll2g(pts[0][1], pts[0][2]));
@@ -497,6 +531,7 @@ async function openTrack(day) {
     kv.get('th:' + p.id).then(b => { if (b) im.src = URL.createObjectURL(b); });
     $('phlist').appendChild(im);
   }
+  $('trkmode').value = trkMode(shownDay);
   $('trkshow').checked = showTrack; $('wake').checked = wakeOn; $('bgrec').checked = localStorage.getItem('bgrec') !== '0';
   $('trk').hidden = false; requestDraw(); window.dispatchEvent(new Event('trackchange'));
   if (typeof wxSheet === 'function') wxSheet(shownDay);
@@ -504,6 +539,11 @@ async function openTrack(day) {
 $('bTrk').onclick = () => openTrack();
 $('bCam').onclick = () => $('cam').click();
 $('trkday').onchange = e => openTrack(e.target.value);
+$('trkmode').onchange = async e => {
+  try { localStorage.setItem('trkmode:' + shownDay, e.target.value); } catch (er) {}
+  if (shownDay === trk.day) { await saveTrack(); trk.pts = await loadTrack(trk.day); } else shownPts = await loadTrack(shownDay);
+  openTrack(shownDay);
+};
 $('trkshow').onchange = e => { showTrack = e.target.checked; requestDraw(); window.dispatchEvent(new Event('trackchange')); };
 $('phlist').onclick = e => { const im = e.target.closest('img'); if (im) openPhoto(im.dataset.id); };
 $('bTrkGpx').onclick = () => exportGPX('航跡_' + shownDay, curShown(), [], photos.filter(p => dayKey(p.t) === shownDay));
